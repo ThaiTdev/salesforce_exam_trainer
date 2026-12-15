@@ -1,0 +1,1427 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:csv/csv.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'backup_download_stub.dart'
+    if (dart.library.js_interop) 'backup_download_web.dart' as backup_download;
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const ExamTrainerApp());
+}
+
+const _salesforceBlue = Color(0xFF0176D3);
+const _salesforceSkyBlue = Color(0xFF00A1E0);
+const _salesforceNavy = Color(0xFF032D60);
+const _salesforcePaleBlue = Color(0xFFEAF5FE);
+const _salesforceBorder = Color(0xFFD8E6F0);
+
+class ExamTrainerApp extends StatelessWidget {
+  const ExamTrainerApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme =
+        ColorScheme.fromSeed(seedColor: _salesforceBlue).copyWith(
+      primary: _salesforceBlue,
+      onPrimary: Colors.white,
+      primaryContainer: _salesforcePaleBlue,
+      onPrimaryContainer: _salesforceNavy,
+      secondary: _salesforceSkyBlue,
+      onSecondary: Colors.white,
+      surface: Colors.white,
+      onSurface: _salesforceNavy,
+      outline: const Color(0xFF9ABDD4),
+      outlineVariant: _salesforceBorder,
+    );
+
+    return MaterialApp(
+      title: 'Salesforce Exam Trainer',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: colorScheme,
+        useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFFF4F8FB),
+        textTheme: ThemeData.light().textTheme.apply(
+              bodyColor: _salesforceNavy,
+              displayColor: _salesforceNavy,
+            ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.white,
+          foregroundColor: _salesforceNavy,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          centerTitle: false,
+          titleTextStyle: TextStyle(
+            color: _salesforceNavy,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        cardTheme: CardThemeData(
+          color: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shadowColor: const Color.fromRGBO(3, 45, 96, 0.08),
+          elevation: 1,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: _salesforceBorder),
+          ),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: _salesforceBlue,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: _salesforcePaleBlue,
+            disabledForegroundColor: const Color.fromRGBO(3, 45, 96, 0.55),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            textStyle: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(foregroundColor: _salesforceBlue),
+        ),
+        iconButtonTheme: IconButtonThemeData(
+          style: IconButton.styleFrom(foregroundColor: _salesforceBlue),
+        ),
+        floatingActionButtonTheme: const FloatingActionButtonThemeData(
+          backgroundColor: _salesforceBlue,
+          foregroundColor: Colors.white,
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _salesforceBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _salesforceBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _salesforceBlue, width: 1.5),
+          ),
+        ),
+        progressIndicatorTheme: const ProgressIndicatorThemeData(
+          color: _salesforceBlue,
+          linearTrackColor: _salesforcePaleBlue,
+        ),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: _salesforceNavy,
+          contentTextStyle: const TextStyle(color: Colors.white),
+          behavior: SnackBarBehavior.floating,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      home: const HomePage(),
+    );
+  }
+}
+
+enum QuestionOrderMode { csv, random }
+
+List<int> createQuestionOrder({
+  required int questionCount,
+  required int selectedCount,
+  required QuestionOrderMode mode,
+  Random? random,
+}) {
+  final order = List<int>.generate(questionCount, (index) => index);
+  if (mode == QuestionOrderMode.random) {
+    order.shuffle(random ?? Random.secure());
+  }
+  return order.take(selectedCount).toList();
+}
+
+class Question {
+  final String question;
+  final List<String> options;
+  final int correctIndex;
+  final String explanation;
+
+  const Question({
+    required this.question,
+    required this.options,
+    required this.correctIndex,
+    required this.explanation,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'question': question,
+        'options': options,
+        'correctIndex': correctIndex,
+        'explanation': explanation,
+      };
+
+  factory Question.fromJson(Map<String, dynamic> json) => Question(
+        question: json['question'] as String,
+        options: List<String>.from(json['options'] as List),
+        correctIndex: json['correctIndex'] as int,
+        explanation: (json['explanation'] ?? '') as String,
+      );
+}
+
+class Exam {
+  final String id;
+  final String name;
+  final String fileName;
+  final List<Question> questions;
+
+  const Exam({
+    required this.id,
+    required this.name,
+    required this.fileName,
+    required this.questions,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'fileName': fileName,
+        'questions': questions.map((q) => q.toJson()).toList(),
+      };
+
+  factory Exam.fromJson(Map<String, dynamic> json) => Exam(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        fileName: json['fileName'] as String,
+        questions: (json['questions'] as List)
+            .map((q) => Question.fromJson(Map<String, dynamic>.from(q)))
+            .toList(),
+      );
+}
+
+class ExamSession {
+  final String examId;
+  final QuestionOrderMode orderMode;
+  final int questionCount;
+  final List<int> questionOrder;
+  final Map<String, List<int>> optionOrders;
+  final Map<String, int> answers;
+  int currentPosition;
+  final DateTime startedAt;
+
+  ExamSession({
+    required this.examId,
+    this.orderMode = QuestionOrderMode.random,
+    required this.questionCount,
+    required this.questionOrder,
+    required this.optionOrders,
+    required this.answers,
+    required this.currentPosition,
+    required this.startedAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'examId': examId,
+        'orderMode': orderMode.name,
+        'questionCount': questionCount,
+        'questionOrder': questionOrder,
+        'optionOrders': optionOrders,
+        'answers': answers,
+        'currentPosition': currentPosition,
+        'startedAt': startedAt.toIso8601String(),
+      };
+
+  factory ExamSession.fromJson(Map<String, dynamic> json) => ExamSession(
+        examId: json['examId'] as String,
+        orderMode: QuestionOrderMode.values.firstWhere(
+          (mode) => mode.name == json['orderMode'],
+          orElse: () => QuestionOrderMode.random,
+        ),
+        questionCount: json['questionCount'] as int,
+        questionOrder: List<int>.from(json['questionOrder'] as List),
+        optionOrders: (json['optionOrders'] as Map).map(
+          (key, value) =>
+              MapEntry(key.toString(), List<int>.from(value as List)),
+        ),
+        answers: (json['answers'] as Map).map(
+          (key, value) => MapEntry(key.toString(), value as int),
+        ),
+        currentPosition: json['currentPosition'] as int,
+        startedAt: DateTime.parse(json['startedAt'] as String),
+      );
+}
+
+void normalizeSessionOptionsToCsvOrder(ExamSession session, Exam exam) {
+  for (final questionIndex in session.questionOrder) {
+    final questionKey = questionIndex.toString();
+    final previousOrder = session.optionOrders[questionKey]!;
+    final selectedDisplayIndex = session.answers[questionKey];
+    if (selectedDisplayIndex != null) {
+      session.answers[questionKey] = previousOrder[selectedDisplayIndex];
+    }
+    session.optionOrders[questionKey] = List<int>.generate(
+      exam.questions[questionIndex].options.length,
+      (index) => index,
+    );
+  }
+}
+
+class LocalRepository {
+  Future<Map<String, dynamic>> load() async {
+    final preferences = await SharedPreferences.getInstance();
+    final encoded = preferences.getString('salesforce_exam_trainer.data');
+    if (encoded == null || encoded.isEmpty) {
+      return {'exams': [], 'sessions': {}, 'history': []};
+    }
+    try {
+      return Map<String, dynamic>.from(jsonDecode(encoded));
+    } catch (_) {
+      return {'exams': [], 'sessions': {}, 'history': []};
+    }
+  }
+
+  Future<void> save(Map<String, dynamic> data) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(
+      'salesforce_exam_trainer.data',
+      jsonEncode(data),
+    );
+  }
+
+  Future<String> saveCsv(String name, List<int> bytes) async {
+    return name;
+  }
+}
+
+class ExamTrainerBackup {
+  ExamTrainerBackup._();
+
+  static const _format = 'salesforce_exam_trainer_backup';
+  static const _version = 1;
+
+  static String encode(Map<String, dynamic> data) => jsonEncode({
+        'format': _format,
+        'version': _version,
+        'data': data,
+      });
+
+  static Map<String, dynamic> decode(String content) {
+    final decoded = jsonDecode(content);
+    if (decoded is! Map ||
+        decoded['format'] != _format ||
+        decoded['version'] != _version ||
+        decoded['data'] is! Map) {
+      throw const FormatException(
+        'Fichier de sauvegarde invalide ou version non prise en charge.',
+      );
+    }
+
+    final data = Map<String, dynamic>.from(decoded['data'] as Map);
+    final exams = data['exams'];
+    final sessions = data['sessions'];
+    final history = data['history'];
+    if (exams is! List || sessions is! Map || history is! List) {
+      throw const FormatException(
+        'La sauvegarde est incomplète ou endommagée.',
+      );
+    }
+
+    final examById = <String, Exam>{};
+    for (final value in exams) {
+      if (value is! Map) {
+        throw const FormatException('Un examen de la sauvegarde est invalide.');
+      }
+      final exam = Exam.fromJson(Map<String, dynamic>.from(value));
+      if (!examById.containsKey(exam.id)) {
+        examById[exam.id] = exam;
+      } else {
+        throw const FormatException(
+          'La sauvegarde contient des examens en double.',
+        );
+      }
+      if (exam.questions.any(
+        (question) =>
+            question.options.length < 2 ||
+            question.options.length > 4 ||
+            question.correctIndex < 0 ||
+            question.correctIndex >= question.options.length,
+      )) {
+        throw const FormatException(
+          'Une question de la sauvegarde est invalide.',
+        );
+      }
+    }
+
+    for (final entry in sessions.entries) {
+      if (entry.value is! Map) {
+        throw const FormatException(
+          'Une progression de la sauvegarde est invalide.',
+        );
+      }
+      final session =
+          ExamSession.fromJson(Map<String, dynamic>.from(entry.value as Map));
+      final exam = examById[session.examId];
+      if (exam == null ||
+          session.questionCount <= 0 ||
+          session.questionCount != session.questionOrder.length ||
+          session.questionOrder.toSet().length != session.questionCount ||
+          session.currentPosition < 0 ||
+          session.currentPosition >= session.questionCount ||
+          session.questionOrder.any(
+            (index) => index < 0 || index >= exam.questions.length,
+          ) ||
+          session.optionOrders.length != session.questionCount ||
+          session.answers.entries.any((answer) {
+            final questionIndex = int.tryParse(answer.key);
+            if (questionIndex == null ||
+                !session.questionOrder.contains(questionIndex)) {
+              return true;
+            }
+            final optionCount = exam.questions[questionIndex].options.length;
+            return answer.value < 0 || answer.value >= optionCount;
+          })) {
+        throw const FormatException(
+          'Une progression de la sauvegarde est invalide.',
+        );
+      }
+      for (final questionIndex in session.questionOrder) {
+        final order = session.optionOrders[questionIndex.toString()];
+        final optionCount = exam.questions[questionIndex].options.length;
+        if (order == null ||
+            order.length != optionCount ||
+            order.toSet().length != optionCount ||
+            !order.toSet().containsAll(List.generate(optionCount, (i) => i))) {
+          throw const FormatException(
+            'Une progression de la sauvegarde est invalide.',
+          );
+        }
+      }
+    }
+
+    for (final value in history) {
+      if (value is! Map) {
+        throw const FormatException(
+          'L’historique de la sauvegarde est invalide.',
+        );
+      }
+      final result = Map<String, dynamic>.from(value);
+      if (result['examName'] is! String ||
+          result['date'] is! String ||
+          DateTime.tryParse(result['date'] as String) == null ||
+          result['score'] is! int ||
+          result['correct'] is! int ||
+          result['total'] is! int ||
+          result['passed'] is! bool) {
+        throw const FormatException(
+          'L’historique de la sauvegarde est invalide.',
+        );
+      }
+    }
+    return data;
+  }
+}
+
+class CsvExamParser {
+  static String _key(String value) => value
+      .replaceAll('\uFEFF', '')
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\s_\-]+'), '')
+      .replaceAll('é', 'e')
+      .replaceAll('è', 'e')
+      .replaceAll('ê', 'e')
+      .replaceAll('à', 'a');
+
+  static List<Question> parse(String content) {
+    final firstLine = content
+        .replaceFirst('\uFEFF', '')
+        .split(RegExp(r'\r?\n'))
+        .firstWhere((line) => line.trim().isNotEmpty, orElse: () => '');
+    final delimiter =
+        firstLine.split(';').length > firstLine.split(',').length ? ';' : ',';
+    final eol = content.contains('\r\n') ? '\r\n' : '\n';
+    final rows = CsvToListConverter(
+      shouldParseNumbers: false,
+      allowInvalid: false,
+      fieldDelimiter: delimiter,
+      eol: eol,
+    ).convert(content);
+
+    if (rows.length < 2) {
+      throw const FormatException(
+          'Le fichier CSV ne contient aucune question.');
+    }
+
+    final headers = rows.first.map((e) => _key(e.toString())).toList();
+    int findHeader(List<String> aliases) =>
+        headers.indexWhere((h) => aliases.contains(h));
+
+    final qCol = findHeader(['question']);
+    final aCol = findHeader(['reponsea', 'answerA'.toLowerCase()]);
+    final bCol = findHeader(['reponseb', 'answerb']);
+    final cCol = findHeader(['reponsec', 'answerc']);
+    final dCol = findHeader(['reponsed', 'answerd']);
+    final correctCol =
+        findHeader(['bonnereponse', 'correctanswer', 'reponsecorrecte']);
+    final explanationCol = findHeader(['explication', 'explanation']);
+    if ([qCol, aCol, bCol, cCol, correctCol].any((i) => i < 0)) {
+      throw const FormatException(
+        'Colonnes obligatoires : Question, Réponse A, Réponse B, Réponse C et Bonne réponse. Réponse D et Explication sont facultatives.',
+      );
+    }
+
+    final result = <Question>[];
+    for (var rowIndex = 1; rowIndex < rows.length; rowIndex++) {
+      final row = rows[rowIndex];
+      String cell(int index) =>
+          index < row.length ? row[index].toString().trim() : '';
+      final question = cell(qCol);
+      if (question.isEmpty) continue;
+
+      final options = [
+        cell(aCol),
+        cell(bCol),
+        cell(cCol),
+        if (dCol >= 0) cell(dCol),
+      ];
+      final firstEmptyOption = options.indexWhere((option) => option.isEmpty);
+      if (firstEmptyOption >= 0 &&
+          options.skip(firstEmptyOption).any((option) => option.isNotEmpty)) {
+        throw FormatException(
+          'Les réponses doivent être renseignées dans l’ordre A, B, C, D à la ligne ${rowIndex + 1}.',
+        );
+      }
+      if (firstEmptyOption >= 0) {
+        options.removeRange(firstEmptyOption, options.length);
+      }
+      if (options.length < 2) {
+        throw FormatException(
+          'Au moins deux réponses sont requises à la ligne ${rowIndex + 1}.',
+        );
+      }
+
+      final correct = cell(correctCol).trim().toUpperCase();
+      final correctIndex = switch (correct) {
+        'A' => 0,
+        'B' => 1,
+        'C' => 2,
+        'D' => 3,
+        _ => -1,
+      };
+      if (correctIndex < 0 || correctIndex >= options.length) {
+        throw FormatException(
+          'Bonne réponse invalide à la ligne ${rowIndex + 1} : elle doit correspondre à une réponse renseignée (A à ${String.fromCharCode(64 + options.length)}).',
+        );
+      }
+
+      result.add(Question(
+        question: question,
+        options: options,
+        correctIndex: correctIndex,
+        explanation: explanationCol >= 0 ? cell(explanationCol) : '',
+      ));
+    }
+
+    if (result.isEmpty) {
+      throw const FormatException('Aucune question exploitable trouvée.');
+    }
+    return result;
+  }
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _repository = LocalRepository();
+  Map<String, dynamic> _data = {'exams': [], 'sessions': {}, 'history': []};
+
+  List<Exam> get _exams => (_data['exams'] as List)
+      .map((e) => Exam.fromJson(Map<String, dynamic>.from(e)))
+      .toList();
+
+  Map<String, dynamic> get _sessions =>
+      Map<String, dynamic>.from(_data['sessions'] as Map);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final data = await _repository.load();
+    if (!mounted) return;
+    setState(() {
+      _data = data;
+    });
+  }
+
+  Future<void> _persist() => _repository.save(_data);
+
+  Future<void> _importCsv() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv'],
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      final bytes = file.bytes;
+      if (bytes == null)
+        throw Exception('Impossible de lire le fichier sélectionné.');
+
+      // UTF-8 is the expected CSV encoding. UTF-8 BOM is handled by the parser.
+      final content = utf8.decode(bytes, allowMalformed: true);
+      final questions = CsvExamParser.parse(content);
+      final name = file.name
+          .replaceFirst(RegExp(r'\.csv$', caseSensitive: false), '')
+          .trim();
+
+      final duplicate =
+          _exams.any((e) => e.name.toLowerCase() == name.toLowerCase());
+      if (duplicate) {
+        throw Exception(
+            'Un examen nommé "$name" existe déjà. Renomme le fichier avant de l’importer.');
+      }
+
+      await _repository.saveCsv(name, bytes);
+      final exam = Exam(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        name: name,
+        fileName: file.name,
+        questions: questions,
+      );
+      _data['exams'] = [...(_data['exams'] as List), exam.toJson()];
+      await _persist();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                'Examen "$name" importé : ${questions.length} questions.')),
+      );
+      setState(() {});
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Import impossible : $e')),
+      );
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    try {
+      final content = ExamTrainerBackup.encode(_data);
+      if (kIsWeb) {
+        await backup_download.downloadBackup(
+          content,
+          'salesforce_exam_trainer_backup.json',
+        );
+      } else {
+        final bytes = Uint8List.fromList(utf8.encode(content));
+        final path = await FilePicker.platform.saveFile(
+          fileName: 'salesforce_exam_trainer_backup.json',
+          type: FileType.custom,
+          allowedExtensions: ['json'],
+          bytes: bytes,
+        );
+        if (path == null || !mounted) return;
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            kIsWeb
+                ? 'Sauvegarde téléchargée.'
+                : 'Sauvegarde créée. Transfère ce fichier sur ton nouveau téléphone.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Export impossible : $e')),
+      );
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final bytes = picked.files.single.bytes;
+      if (bytes == null) {
+        throw const FormatException(
+          'Impossible de lire le fichier sélectionné.',
+        );
+      }
+      final backup = ExamTrainerBackup.decode(utf8.decode(bytes));
+      if (!mounted) return;
+
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Restaurer cette sauvegarde ?'),
+          content: Text(
+            'La sauvegarde contient ${(backup['exams'] as List).length} examen(s). '
+            'Elle remplacera les examens, progressions et résultats enregistrés sur ce téléphone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Restaurer'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+
+      await _repository.save(backup);
+      if (!mounted) return;
+      setState(() => _data = backup);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sauvegarde restaurée.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Restauration impossible : $e')),
+      );
+    }
+  }
+
+  Future<void> _startOrResume(Exam exam) async {
+    final sessions = _sessions;
+    var sessionKey = exam.id;
+    dynamic savedSession = sessions[exam.id];
+    if (savedSession == null) {
+      for (final entry in sessions.entries) {
+        if (entry.key.startsWith('${exam.id}::')) {
+          sessionKey = entry.key;
+          savedSession = entry.value;
+          break;
+        }
+      }
+    }
+
+    ExamSession? session;
+    if (savedSession != null) {
+      session = ExamSession.fromJson(
+        Map<String, dynamic>.from(savedSession as Map),
+      );
+      normalizeSessionOptionsToCsvOrder(session, exam);
+      final normalizedSessions = Map<String, dynamic>.from(sessions)
+        ..removeWhere((key, _) => key.startsWith('${exam.id}::'));
+      normalizedSessions[exam.id] = session.toJson();
+      _data['sessions'] = normalizedSessions;
+      sessionKey = exam.id;
+      await _persist();
+    } else {
+      final orderMode = await showDialog<QuestionOrderMode>(
+        context: context,
+        builder: (context) => const _QuestionOrderDialog(),
+      );
+      if (orderMode == null || !mounted) return;
+
+      final count = await showDialog<int>(
+        context: context,
+        builder: (context) => _QuestionCountDialog(max: exam.questions.length),
+      );
+      if (count == null || !mounted) return;
+      final random = Random.secure();
+      final selected = createQuestionOrder(
+        questionCount: exam.questions.length,
+        selectedCount: count,
+        mode: orderMode,
+        random: random,
+      );
+      final optionOrders = <String, List<int>>{};
+      for (final questionIndex in selected) {
+        optionOrders[questionIndex.toString()] = List<int>.generate(
+          exam.questions[questionIndex].options.length,
+          (index) => index,
+        );
+      }
+      session = ExamSession(
+        examId: exam.id,
+        orderMode: orderMode,
+        questionCount: count,
+        questionOrder: selected,
+        optionOrders: optionOrders,
+        answers: {},
+        currentPosition: 0,
+        startedAt: DateTime.now(),
+      );
+      _data['sessions'] = {...sessions, sessionKey: session.toJson()};
+      await _persist();
+    }
+
+    if (!mounted) return;
+    final restart = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => QuizPage(
+        exam: exam,
+        session: session!,
+        onChanged: (updated) async {
+          _data['sessions'] = {..._sessions, sessionKey: updated.toJson()};
+          await _persist();
+        },
+        onCompleted: (updated, score, correct, total) async {
+          final history = List<dynamic>.from(_data['history'] as List);
+          history.add({
+            'examId': exam.id,
+            'examName': exam.name,
+            'date': DateTime.now().toIso8601String(),
+            'score': score,
+            'correct': correct,
+            'total': total,
+            'passed': score == 100,
+          });
+          _data['history'] = history;
+          final nextSessions = _sessions
+            ..remove(sessionKey)
+            ..remove(exam.id);
+          _data['sessions'] = nextSessions;
+          await _persist();
+          if (mounted) setState(() {});
+        },
+      ),
+    ));
+    if (restart == true) {
+      final nextSessions = Map<String, dynamic>.from(_sessions)
+        ..removeWhere(
+          (key, _) => key == exam.id || key.startsWith('${exam.id}::'),
+        );
+      _data['sessions'] = nextSessions;
+      await _persist();
+      if (!mounted) return;
+      await _startOrResume(exam);
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _deleteExam(Exam exam) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer cet examen ?'),
+        content:
+            Text('« ${exam.name} » et ses données locales seront supprimés.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Supprimer')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    _data['exams'] =
+        _exams.where((e) => e.id != exam.id).map((e) => e.toJson()).toList();
+    final sessions = _sessions
+      ..removeWhere(
+          (key, _) => key == exam.id || key.startsWith('${exam.id}::'));
+    _data['sessions'] = sessions;
+    await _persist();
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final exams = _exams;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_rounded, color: _salesforceSkyBlue),
+            SizedBox(width: 8),
+            Text('Salesforce Exam Trainer'),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Historique',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => HistoryPage(
+                      history: List<dynamic>.from(_data['history'] as List))),
+            ),
+            icon: const Icon(Icons.bar_chart),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Sauvegarde',
+            icon: const Icon(Icons.save_alt),
+            onSelected: (value) {
+              if (value == 'export') _exportBackup();
+              if (value == 'restore') _restoreBackup();
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'export',
+                child: Text('Exporter une sauvegarde'),
+              ),
+              PopupMenuItem(
+                value: 'restore',
+                child: Text('Restaurer une sauvegarde'),
+              ),
+            ],
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _importCsv,
+        icon: const Icon(Icons.file_upload_outlined),
+        label: const Text('Importer un CSV'),
+      ),
+      body: exams.isEmpty
+          ? const _EmptyState()
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+              children: [
+                Text('Mes examens',
+                    style: Theme.of(context)
+                        .textTheme
+                        .headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Text('${exams.length} examen(s) importé(s)',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        )),
+                const SizedBox(height: 16),
+                ...exams.map((exam) {
+                  final hasSession = _sessions.keys.any(
+                    (key) => key == exam.id || key.startsWith('${exam.id}::'),
+                  );
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      leading: const CircleAvatar(
+                        backgroundColor: _salesforcePaleBlue,
+                        foregroundColor: _salesforceBlue,
+                        child: Icon(Icons.quiz_outlined),
+                      ),
+                      title: Text(exam.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(
+                          '${exam.questions.length} questions${hasSession ? ' • Session en cours' : ''}'),
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (value) {
+                          if (value == 'delete') _deleteExam(exam);
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                              value: 'delete', child: Text('Supprimer')),
+                        ],
+                      ),
+                      onTap: () => _startOrResume(exam),
+                    ),
+                  );
+                }),
+              ],
+            ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: _salesforcePaleBlue,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: const Icon(
+                  Icons.cloud_upload_outlined,
+                  size: 56,
+                  color: _salesforceBlue,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text('Ta bibliothèque est vide',
+                  style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              const Text(
+                  'Importe un fichier CSV pour créer ton premier examen blanc.',
+                  textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      );
+}
+
+class _QuestionCountDialog extends StatefulWidget {
+  final int max;
+  const _QuestionCountDialog({required this.max});
+
+  @override
+  State<_QuestionCountDialog> createState() => _QuestionCountDialogState();
+}
+
+class _QuestionOrderDialog extends StatelessWidget {
+  const _QuestionOrderDialog();
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Ordre des questions'),
+        content: const Text('Comment veux-tu parcourir les questions ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, QuestionOrderMode.csv),
+            child: const Text('Ordre du CSV'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.pop(context, QuestionOrderMode.random),
+            child: const Text('Aléatoire'),
+          ),
+        ],
+      );
+}
+
+class _QuestionCountDialogState extends State<_QuestionCountDialog> {
+  late int count;
+
+  @override
+  void initState() {
+    super.initState();
+    count = min(10, widget.max);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Préparer mon examen'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Nombre de questions (maximum ${widget.max})'),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: count,
+              items: ([10, 20, 30, 50, widget.max]
+                      .toSet()
+                      .where((v) => v <= widget.max && v > 0)
+                      .toList()
+                    ..sort())
+                  .map((value) => DropdownMenuItem<int>(
+                        value: value,
+                        child: Text(value.toString()),
+                      ))
+                  .toList(),
+              onChanged: (value) => setState(() => count = value ?? count),
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, count),
+              child: const Text('Commencer')),
+        ],
+      );
+}
+
+class QuizPage extends StatefulWidget {
+  final Exam exam;
+  final ExamSession session;
+  final Future<void> Function(ExamSession) onChanged;
+  final Future<void> Function(ExamSession, int, int, int) onCompleted;
+
+  const QuizPage({
+    super.key,
+    required this.exam,
+    required this.session,
+    required this.onChanged,
+    required this.onCompleted,
+  });
+
+  @override
+  State<QuizPage> createState() => _QuizPageState();
+}
+
+class _QuizPageState extends State<QuizPage> {
+  late ExamSession session;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    session = widget.session;
+  }
+
+  int get _questionIndex => session.questionOrder[session.currentPosition];
+  Question get _question => widget.exam.questions[_questionIndex];
+  List<int> get _optionOrder =>
+      session.optionOrders[_questionIndex.toString()]!;
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    await widget.onChanged(session);
+    if (mounted) setState(() => _saving = false);
+  }
+
+  Future<void> _select(int displayedIndex) async {
+    session.answers[_questionIndex.toString()] = displayedIndex;
+    await _save();
+  }
+
+  Future<void> _cancel() async {
+    final shouldDiscard = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Annuler ce test ?'),
+        content: const Text(
+          'La progression et les réponses seront supprimées. Tu pourras choisir à nouveau le mode et le nombre de questions.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Continuer le test'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Annuler et recommencer'),
+          ),
+        ],
+      ),
+    );
+    if (shouldDiscard != true || !mounted) return;
+    Navigator.of(context).pop(true);
+  }
+
+  Future<void> _finish() async {
+    var correct = 0;
+    for (final entry in session.answers.entries) {
+      final originalQuestionIndex = int.parse(entry.key);
+      final displayedChoice = entry.value;
+      final originalChoice = session.optionOrders[entry.key]![displayedChoice];
+      if (widget.exam.questions[originalQuestionIndex].correctIndex ==
+          originalChoice) {
+        correct++;
+      }
+    }
+    final total = session.questionCount;
+    final score = ((correct / total) * 100).round();
+    await widget.onCompleted(session, score, correct, total);
+    if (!mounted) return;
+    await Navigator.of(context).pushReplacement(MaterialPageRoute(
+      builder: (_) => ResultPage(
+        exam: widget.exam,
+        session: session,
+        score: score,
+        correct: correct,
+      ),
+    ));
+  }
+
+  Future<void> _next() async {
+    if (!session.answers.containsKey(_questionIndex.toString())) return;
+    if (session.currentPosition == session.questionCount - 1) {
+      await _finish();
+    } else {
+      session.currentPosition++;
+      await _save();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = session.answers[_questionIndex.toString()];
+    final progress = (session.currentPosition + 1) / session.questionCount;
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.exam.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              session.orderMode == QuestionOrderMode.csv
+                  ? 'Ordre du fichier CSV'
+                  : 'Ordre aléatoire',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Annuler le test',
+            onPressed: _saving ? null : _cancel,
+            icon: const Icon(Icons.close),
+          ),
+          IconButton(
+            tooltip: 'Enregistrer et quitter',
+            onPressed: () async {
+              await _save();
+              if (mounted) Navigator.pop(context);
+            },
+            icon: const Icon(Icons.save_outlined),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                  'Question ${session.currentPosition + 1} / ${session.questionCount}',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text('${(progress * 100).round()} %'),
+            ],
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+              value: progress,
+              minHeight: 7,
+              borderRadius: BorderRadius.circular(10)),
+          const SizedBox(height: 24),
+          Text(_question.question,
+              style: Theme.of(context)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 18),
+          ...List.generate(_question.options.length, (displayedIndex) {
+            final originalIndex = _optionOrder[displayedIndex];
+            final letter = String.fromCharCode(65 + displayedIndex);
+            return Card(
+              color: selected == displayedIndex
+                  ? Theme.of(context).colorScheme.primaryContainer
+                  : null,
+              child: ListTile(
+                leading: CircleAvatar(radius: 16, child: Text(letter)),
+                title: Text(_question.options[originalIndex]),
+                trailing: selected == displayedIndex
+                    ? const Icon(Icons.check_circle)
+                    : null,
+                onTap: () => _select(displayedIndex),
+              ),
+            );
+          }),
+          const SizedBox(height: 18),
+          FilledButton(
+            onPressed: selected == null || _saving ? null : _next,
+            child: Text(session.currentPosition == session.questionCount - 1
+                ? 'Terminer le test'
+                : 'Question suivante'),
+          ),
+          if (_saving)
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: Center(child: Text('Sauvegarde…')),
+            ),
+          const SizedBox(height: 10),
+          const Text(
+              'Ta progression est enregistrée automatiquement sur cet appareil.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12)),
+        ],
+      ),
+    );
+  }
+}
+
+class ResultPage extends StatelessWidget {
+  final Exam exam;
+  final ExamSession session;
+  final int score;
+  final int correct;
+
+  const ResultPage({
+    super.key,
+    required this.exam,
+    required this.session,
+    required this.score,
+    required this.correct,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final passed = score == 100;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Résultat du test')),
+      body: ListView(
+        padding: const EdgeInsets.all(22),
+        children: [
+          Icon(passed ? Icons.verified : Icons.refresh,
+              size: 72, color: passed ? Colors.green : Colors.orange),
+          const SizedBox(height: 12),
+          Text(passed ? 'Examen validé !' : 'Examen non validé',
+              textAlign: TextAlign.center,
+              style: Theme.of(context)
+                  .textTheme
+                  .headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 20),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                children: [
+                  Text('$score %',
+                      style:
+                          Theme.of(context).textTheme.displayMedium?.copyWith(
+                                color: _salesforceBlue,
+                                fontWeight: FontWeight.bold,
+                              )),
+                  Text(
+                      '$correct bonne(s) réponse(s) sur ${session.questionCount}'),
+                  const SizedBox(height: 10),
+                  Text(
+                      passed
+                          ? 'Objectif de 100 % atteint.'
+                          : 'Il faut obtenir 100 % pour valider cette session.',
+                      textAlign: TextAlign.center),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Text('Correction détaillée',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          const SizedBox(height: 8),
+          ...session.questionOrder.asMap().entries.map((entry) {
+            final qIndex = entry.value;
+            final q = exam.questions[qIndex];
+            final selectedDisplay = session.answers[qIndex.toString()]!;
+            final selectedOriginal =
+                session.optionOrders[qIndex.toString()]![selectedDisplay];
+            final isCorrect = selectedOriginal == q.correctIndex;
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(isCorrect ? Icons.check_circle : Icons.cancel,
+                            color: isCorrect ? Colors.green : Colors.red),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child: Text('Question ${entry.key + 1}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold))),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(q.question),
+                    const SizedBox(height: 8),
+                    Text('Ta réponse : ${q.options[selectedOriginal]}'),
+                    Text('Bonne réponse : ${q.options[q.correctIndex]}',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    if (q.explanation.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      const Text('Explication',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      Text(q.explanation),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(context).popUntil((route) => route.isFirst),
+            child: const Text('Retour à mes examens'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class HistoryPage extends StatelessWidget {
+  final List<dynamic> history;
+  const HistoryPage({super.key, required this.history});
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = history.reversed.toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Historique des résultats')),
+      body: sorted.isEmpty
+          ? const Center(child: Text('Aucun test terminé pour le moment.'))
+          : ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: sorted.length,
+              itemBuilder: (context, index) {
+                final item = Map<String, dynamic>.from(sorted[index] as Map);
+                final passed = item['passed'] == true;
+                final date = DateTime.parse(item['date'] as String).toLocal();
+                return Card(
+                  child: ListTile(
+                    leading: Icon(
+                        passed
+                            ? Icons.verified
+                            : Icons.assignment_late_outlined,
+                        color: passed ? Colors.green : Colors.orange),
+                    title: Text(item['examName'] as String),
+                    subtitle: Text(
+                        '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year} • ${item['correct']}/${item['total']} bonnes réponses'),
+                    trailing: Text('${item['score']} %',
+                        style: const TextStyle(
+                          color: _salesforceBlue,
+                          fontWeight: FontWeight.bold,
+                        )),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
