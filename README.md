@@ -85,6 +85,9 @@ Conseils :
 - Choix entre l'ordre du fichier CSV et un ordre aléatoire avant chaque quiz.
 - Conservation de l'ordre des réponses A, B, C, D du fichier CSV.
 - Reprise d'une session en cours après fermeture de l'application.
+- Répétition de toute la série si le score est inférieur à 100 %, jusqu'à sa réussite.
+- Après 100 %, choix entre recommencer la série ou continuer avec les prochaines questions non validées du CSV.
+- L’historique identifie chaque série avec le nom de l’examen, le nombre de questions et son numéro de série.
 - Correction et explications à la fin.
 - Historique local des résultats.
 - Suppression d'un examen.
@@ -93,8 +96,7 @@ Conseils :
 
 Cette base est un prototype initial, pas encore une version de production :
 
-- La règle de validation quotidienne à 100 % et le verrouillage après réussite seront ajoutés dans une prochaine étape.
-- Le suivi de couverture (questions jamais vues / déjà vues) sera ajouté.
+- Le verrouillage après réussite sera ajouté dans une prochaine étape.
 - Il faudra tester les CSV réels (séparateur virgule ou point-virgule, encodages, noms de colonnes) avant de figer le format.
 - Les données restent locales à chaque téléphone et peuvent être supprimées lors d'une désinstallation ou d'un effacement des données. Utiliser l'export de sauvegarde avant de changer de téléphone ; la synchronisation automatique entre appareils n'est pas prise en charge.
 - Les dossiers natifs Android et iOS sont générés, mais l'application n'a pas encore été compilée ni testée sur un appareil.
@@ -109,4 +111,3 @@ Cette base est un prototype initial, pas encore une version de production :
 ## Lancer le projet
 
 - flutter run -d chrome
-# salesforce_exam_trainer

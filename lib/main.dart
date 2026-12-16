@@ -142,12 +142,36 @@ List<int> createQuestionOrder({
   required int selectedCount,
   required QuestionOrderMode mode,
   Random? random,
+}) =>
+    createQuestionOrderFromAvailable(
+      availableQuestionIndices: List<int>.generate(questionCount, (i) => i),
+      selectedCount: selectedCount,
+      mode: mode,
+      random: random,
+    );
+
+List<int> createQuestionOrderFromAvailable({
+  required List<int> availableQuestionIndices,
+  required int selectedCount,
+  required QuestionOrderMode mode,
+  Random? random,
 }) {
-  final order = List<int>.generate(questionCount, (index) => index);
+  final order = List<int>.from(availableQuestionIndices);
   if (mode == QuestionOrderMode.random) {
     order.shuffle(random ?? Random.secure());
   }
   return order.take(selectedCount).toList();
+}
+
+enum QuizResultAction { retry, continueExam, cancel }
+
+String createExamSeriesName({
+  required String examName,
+  required int questionCount,
+  required int seriesNumber,
+}) {
+  final normalizedName = examName.trim().replaceAll(RegExp(r'\s+'), '_');
+  return '${normalizedName}_${questionCount}_questions_series_$seriesNumber';
 }
 
 class Question {
@@ -211,10 +235,12 @@ class Exam {
 class ExamSession {
   final String examId;
   final QuestionOrderMode orderMode;
-  final int questionCount;
-  final List<int> questionOrder;
+  int questionCount;
+  List<int> questionOrder;
+  int batchNumber;
   final Map<String, List<int>> optionOrders;
   final Map<String, int> answers;
+  final Set<int> validatedQuestionIndices;
   int currentPosition;
   final DateTime startedAt;
 
@@ -223,19 +249,23 @@ class ExamSession {
     this.orderMode = QuestionOrderMode.random,
     required this.questionCount,
     required this.questionOrder,
+    this.batchNumber = 1,
     required this.optionOrders,
     required this.answers,
+    Set<int>? validatedQuestionIndices,
     required this.currentPosition,
     required this.startedAt,
-  });
+  }) : validatedQuestionIndices = validatedQuestionIndices ?? <int>{};
 
   Map<String, dynamic> toJson() => {
         'examId': examId,
         'orderMode': orderMode.name,
         'questionCount': questionCount,
         'questionOrder': questionOrder,
+        'batchNumber': batchNumber,
         'optionOrders': optionOrders,
         'answers': answers,
+        'validatedQuestionIndices': validatedQuestionIndices.toList(),
         'currentPosition': currentPosition,
         'startedAt': startedAt.toIso8601String(),
       };
@@ -248,12 +278,16 @@ class ExamSession {
         ),
         questionCount: json['questionCount'] as int,
         questionOrder: List<int>.from(json['questionOrder'] as List),
+        batchNumber: json['batchNumber'] as int? ?? 1,
         optionOrders: (json['optionOrders'] as Map).map(
           (key, value) =>
               MapEntry(key.toString(), List<int>.from(value as List)),
         ),
         answers: (json['answers'] as Map).map(
           (key, value) => MapEntry(key.toString(), value as int),
+        ),
+        validatedQuestionIndices: Set<int>.from(
+          json['validatedQuestionIndices'] as List? ?? const [],
         ),
         currentPosition: json['currentPosition'] as int,
         startedAt: DateTime.parse(json['startedAt'] as String),
@@ -373,10 +407,14 @@ class ExamTrainerBackup {
       if (exam == null ||
           session.questionCount <= 0 ||
           session.questionCount != session.questionOrder.length ||
+          session.batchNumber <= 0 ||
           session.questionOrder.toSet().length != session.questionCount ||
           session.currentPosition < 0 ||
           session.currentPosition >= session.questionCount ||
           session.questionOrder.any(
+            (index) => index < 0 || index >= exam.questions.length,
+          ) ||
+          session.validatedQuestionIndices.any(
             (index) => index < 0 || index >= exam.questions.length,
           ) ||
           session.optionOrders.length != session.questionCount ||
@@ -415,6 +453,7 @@ class ExamTrainerBackup {
       }
       final result = Map<String, dynamic>.from(value);
       if (result['examName'] is! String ||
+          (result['seriesName'] != null && result['seriesName'] is! String) ||
           result['date'] is! String ||
           DateTime.tryParse(result['date'] as String) == null ||
           result['score'] is! int ||
@@ -779,7 +818,8 @@ class _HomePageState extends State<HomePage> {
     }
 
     if (!mounted) return;
-    final restart = await Navigator.of(context).push<bool>(MaterialPageRoute(
+    final result =
+        await Navigator.of(context).push<QuizResultAction>(MaterialPageRoute(
       builder: (_) => QuizPage(
         exam: exam,
         session: session!,
@@ -792,6 +832,11 @@ class _HomePageState extends State<HomePage> {
           history.add({
             'examId': exam.id,
             'examName': exam.name,
+            'seriesName': createExamSeriesName(
+              examName: exam.name,
+              questionCount: total,
+              seriesNumber: updated.batchNumber,
+            ),
             'date': DateTime.now().toIso8601String(),
             'score': score,
             'correct': correct,
@@ -799,16 +844,23 @@ class _HomePageState extends State<HomePage> {
             'passed': score == 100,
           });
           _data['history'] = history;
-          final nextSessions = _sessions
-            ..remove(sessionKey)
-            ..remove(exam.id);
+          final nextSessions = _sessions;
+          if (score == 100 &&
+              updated.validatedQuestionIndices.length ==
+                  exam.questions.length) {
+            nextSessions
+              ..remove(sessionKey)
+              ..remove(exam.id);
+          } else {
+            nextSessions[sessionKey] = updated.toJson();
+          }
           _data['sessions'] = nextSessions;
           await _persist();
           if (mounted) setState(() {});
         },
       ),
     ));
-    if (restart == true) {
+    if (result == QuizResultAction.cancel) {
       final nextSessions = Map<String, dynamic>.from(_sessions)
         ..removeWhere(
           (key, _) => key == exam.id || key.startsWith('${exam.id}::'),
@@ -1130,7 +1182,7 @@ class _QuizPageState extends State<QuizPage> {
       ),
     );
     if (shouldDiscard != true || !mounted) return;
-    Navigator.of(context).pop(true);
+    Navigator.of(context).pop(QuizResultAction.cancel);
   }
 
   Future<void> _finish() async {
@@ -1146,16 +1198,59 @@ class _QuizPageState extends State<QuizPage> {
     }
     final total = session.questionCount;
     final score = ((correct / total) * 100).round();
+    if (score == 100) {
+      session.validatedQuestionIndices.addAll(session.questionOrder);
+    }
     await widget.onCompleted(session, score, correct, total);
     if (!mounted) return;
-    await Navigator.of(context).pushReplacement(MaterialPageRoute(
+    final action =
+        await Navigator.of(context).push<QuizResultAction>(MaterialPageRoute(
       builder: (_) => ResultPage(
         exam: widget.exam,
         session: session,
         score: score,
         correct: correct,
+        remainingQuestionCount: widget.exam.questions.length -
+            session.validatedQuestionIndices.length,
       ),
     ));
+    if (!mounted) return;
+    if (action == QuizResultAction.retry) {
+      session.answers.clear();
+      session.currentPosition = 0;
+      await _save();
+    } else if (action == QuizResultAction.continueExam) {
+      final remainingQuestionIndices = List<int>.generate(
+        widget.exam.questions.length,
+        (index) => index,
+      )
+          .where(
+            (index) => !session.validatedQuestionIndices.contains(index),
+          )
+          .toList();
+      if (remainingQuestionIndices.isEmpty) return;
+
+      final nextOrder = createQuestionOrderFromAvailable(
+        availableQuestionIndices: remainingQuestionIndices,
+        selectedCount:
+            min(session.questionCount, remainingQuestionIndices.length),
+        mode: session.orderMode,
+      );
+      session.batchNumber++;
+      session
+        ..questionOrder = nextOrder
+        ..questionCount = nextOrder.length
+        ..answers.clear()
+        ..currentPosition = 0
+        ..optionOrders.clear();
+      for (final questionIndex in nextOrder) {
+        session.optionOrders[questionIndex.toString()] = List<int>.generate(
+          widget.exam.questions[questionIndex].options.length,
+          (index) => index,
+        );
+      }
+      await _save();
+    }
   }
 
   Future<void> _next() async {
@@ -1278,6 +1373,7 @@ class ResultPage extends StatelessWidget {
   final ExamSession session;
   final int score;
   final int correct;
+  final int remainingQuestionCount;
 
   const ResultPage({
     super.key,
@@ -1285,11 +1381,18 @@ class ResultPage extends StatelessWidget {
     required this.session,
     required this.score,
     required this.correct,
+    required this.remainingQuestionCount,
   });
 
   @override
   Widget build(BuildContext context) {
     final passed = score == 100;
+    final nextBatchCount = min(session.questionCount, remainingQuestionCount);
+    final title = passed
+        ? remainingQuestionCount > 0
+            ? 'Série validée !'
+            : 'Examen entièrement validé !'
+        : 'Série non validée';
     return Scaffold(
       appBar: AppBar(title: const Text('Résultat du test')),
       body: ListView(
@@ -1298,7 +1401,7 @@ class ResultPage extends StatelessWidget {
           Icon(passed ? Icons.verified : Icons.refresh,
               size: 72, color: passed ? Colors.green : Colors.orange),
           const SizedBox(height: 12),
-          Text(passed ? 'Examen validé !' : 'Examen non validé',
+          Text(title,
               textAlign: TextAlign.center,
               style: Theme.of(context)
                   .textTheme
@@ -1321,14 +1424,41 @@ class ResultPage extends StatelessWidget {
                   const SizedBox(height: 10),
                   Text(
                       passed
-                          ? 'Objectif de 100 % atteint.'
-                          : 'Il faut obtenir 100 % pour valider cette session.',
+                          ? remainingQuestionCount > 0
+                              ? '$remainingQuestionCount question(s) du fichier restent à valider.'
+                              : 'Toutes les questions du fichier sont validées.'
+                          : 'Toute la série sera rejouée jusqu’à obtenir 100 %.',
                       textAlign: TextAlign.center),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 20),
+          if (!passed) ...[
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(context).pop(QuizResultAction.retry),
+              child: Text('Rejouer les ${session.questionCount} questions'),
+            ),
+            const SizedBox(height: 16),
+          ] else ...[
+            FilledButton(
+              onPressed: remainingQuestionCount > 0
+                  ? () =>
+                      Navigator.of(context).pop(QuizResultAction.continueExam)
+                  : () =>
+                      Navigator.of(context).popUntil((route) => route.isFirst),
+              child: Text(remainingQuestionCount > 0
+                  ? 'Continuer avec les $nextBatchCount questions suivantes'
+                  : 'Terminer l’examen'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(context).pop(QuizResultAction.retry),
+              child: const Text('Recommencer cette série'),
+            ),
+            const SizedBox(height: 8),
+          ],
           const Text('Correction détaillée',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
           const SizedBox(height: 8),
@@ -1374,7 +1504,7 @@ class ResultPage extends StatelessWidget {
             );
           }),
           const SizedBox(height: 12),
-          FilledButton(
+          TextButton(
             onPressed: () =>
                 Navigator.of(context).popUntil((route) => route.isFirst),
             child: const Text('Retour à mes examens'),
@@ -1410,7 +1540,10 @@ class HistoryPage extends StatelessWidget {
                             ? Icons.verified
                             : Icons.assignment_late_outlined,
                         color: passed ? Colors.green : Colors.orange),
-                    title: Text(item['examName'] as String),
+                    title: Text(
+                      item['seriesName'] as String? ??
+                          item['examName'] as String,
+                    ),
                     subtitle: Text(
                         '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year} • ${item['correct']}/${item['total']} bonnes réponses'),
                     trailing: Text('${item['score']} %',

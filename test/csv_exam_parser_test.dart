@@ -115,5 +115,16 @@ Question test,AI Agents,A,B,C,D
       expect(order.every((index) => index >= 0 && index < 10), isTrue);
       expect(order, isNot([0, 1, 2, 3, 4]));
     });
+
+    test('selects only available questions when continuing a session', () {
+      expect(
+        createQuestionOrderFromAvailable(
+          availableQuestionIndices: [1, 3, 4],
+          selectedCount: 2,
+          mode: QuestionOrderMode.csv,
+        ),
+        [1, 3],
+      );
+    });
   });
 }
