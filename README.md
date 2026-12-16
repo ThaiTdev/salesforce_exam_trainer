@@ -29,27 +29,149 @@ Pour changer de téléphone, ouvrir le menu **Sauvegarde** puis **Exporter une s
 
 ### Android
 
-Installer Android Studio et le SDK Android, puis accepter les licences avec `flutter doctor --android-licenses`. Pour produire un APK :
+Les étapes ci-dessous sont prévues pour Windows et le terminal PowerShell de VS Code. Ouvrir le dossier du projet dans VS Code, puis ouvrir **Terminal > Nouveau terminal**.
 
-```bash
+#### 1. Installer les outils Android
+
+Installer [Android Studio](https://developer.android.com/studio). Dans l'assistant de premier démarrage, choisir l'installation **Standard** et installer le SDK Android ainsi que les composants proposés.
+
+Dans Android Studio, ouvrir **More Actions > SDK Manager** (ou **Tools > SDK Manager** si un projet est ouvert). Dans l'onglet **SDK Tools**, vérifier que ces composants sont installés, puis cliquer sur **Apply** si des composants doivent être ajoutés :
+
+- **Android SDK Platform-Tools**
+- **Android SDK Build-Tools**
+- **Android SDK Command-line Tools (latest)**
+
+Un émulateur Android est facultatif si l'installation se fait sur un téléphone physique.
+
+#### 2. Vérifier Flutter et accepter les licences
+
+Dans le terminal PowerShell, se placer à la racine du projet (le dossier qui contient `pubspec.yaml`), puis exécuter :
+
+```powershell
+flutter doctor -v
+flutter doctor --android-licenses
+```
+
+Répondre `y` aux demandes d'acceptation des licences. Relancer `flutter doctor -v` : la section **Android toolchain** doit afficher une coche verte.
+
+Si `flutter doctor --android-licenses` indique que les outils en ligne de commande sont absents, retourner dans **SDK Manager > SDK Tools**, installer **Android SDK Command-line Tools (latest)**, fermer et rouvrir le terminal, puis réessayer.
+
+Si Flutter ne trouve toujours pas le SDK et que celui-ci a été installé à son emplacement Windows par défaut, indiquer son chemin à Flutter :
+
+```powershell
+flutter config --android-sdk "$env:LOCALAPPDATA\Android\Sdk"
+flutter doctor -v
+```
+
+Si Android Studio a installé le SDK ailleurs, remplacer ce chemin par celui affiché en haut de la fenêtre **SDK Manager**.
+
+#### 3. Installer directement sur un téléphone avec un câble USB
+
+Sur le téléphone Android :
+
+1. Ouvrir **Paramètres > À propos du téléphone** et toucher **Numéro de build** sept fois. Selon le fabricant, ce réglage peut se trouver dans **Informations sur le logiciel**.
+2. Revenir aux paramètres, ouvrir **Options pour les développeurs**, puis activer **Débogage USB**.
+3. Connecter le téléphone au PC avec un câble USB permettant le transfert de données, déverrouiller le téléphone et accepter la demande **Autoriser le débogage USB**.
+
+Dans le terminal à la racine du projet, vérifier que le téléphone apparaît :
+
+```powershell
+flutter devices
+```
+
+Repérer l'identifiant du téléphone dans la liste, puis lancer l'application (Flutter la compile et l'installe automatiquement) :
+
+```powershell
+flutter run -d IDENTIFIANT_AFFICHE
+```
+
+Remplacer `IDENTIFIANT_AFFICHE` par l'identifiant exact donné par `flutter devices`. Pour arrêter l'application lancée depuis le terminal, appuyer sur `q`.
+
+Si aucun téléphone n'apparaît, essayer un autre câble ou port USB, choisir le mode **Transfert de fichiers** sur le téléphone, vérifier que le débogage USB est activé et accepter la demande d'autorisation sur l'écran. Certains téléphones Windows nécessitent aussi l'installation du pilote USB du fabricant.
+
+#### 4. Créer un APK et l'installer sans lancer Flutter sur le téléphone
+
+Pour fabriquer un fichier installable à transférer sur le téléphone :
+
+```powershell
 flutter pub get
 flutter build apk --release
 ```
 
-Le fichier se trouve dans `build/app/outputs/flutter-apk/app-release.apk`. Transférer cet APK sur le téléphone Android et l'ouvrir pour l'installer ; Android peut demander d'autoriser l'installation depuis cette source. Pour distribuer l'application à d'autres personnes ou publier sur Google Play, configurer une clé de signature personnelle et un identifiant d'application unique avant de créer la version finale. Ne pas partager la clé de signature.
+L'APK est créé ici :
+
+```text
+build\app\outputs\flutter-apk\app-release.apk
+```
+
+Pour l'installer :
+
+1. Transférer `app-release.apk` sur le téléphone, par exemple par câble USB, Google Drive ou un autre moyen de transfert de fichiers.
+2. Sur le téléphone, ouvrir l'application **Fichiers** (ou **Téléchargements**) et toucher `app-release.apk`.
+3. Si Android bloque l'installation, ouvrir **Paramètres** depuis l'avertissement et autoriser **l'installation d'applications inconnues** pour l'application qui ouvre le fichier (par exemple **Fichiers** ou le navigateur).
+4. Revenir au fichier APK, toucher **Installer**, puis **Ouvrir**. L'autorisation peut être désactivée après l'installation.
+
+Cette configuration signe la version de test avec une clé debug : elle convient pour une installation personnelle, mais pas pour publier sur Google Play. Pour publier, il faudra configurer une clé de signature personnelle et un identifiant d'application unique. Ne pas partager la clé de signature.
 
 ### iPhone
 
-La cible iOS est incluse dans le projet, mais la compilation et la signature d'une application iPhone nécessitent un Mac avec Xcode. Depuis ce Mac, ouvrir le projet Flutter, configurer la signature Apple et lancer :
+La cible iOS est incluse dans le projet. Elle nécessite **un Mac avec Xcode** : Windows ne peut pas compiler ni signer l'application pour iPhone. Le projet cible actuellement **iOS 15.0 ou une version ultérieure**.
+
+#### 1. Préparer un Mac
+
+Installer Xcode depuis le Mac App Store, l'ouvrir une première fois et accepter ses conditions d'utilisation. Dans **Xcode > Settings > Locations**, choisir la version installée de **Command Line Tools**.
+
+Transférer ou cloner le projet sur le Mac, puis ouvrir le dossier contenant `pubspec.yaml` dans Terminal. Exécuter :
 
 ```bash
+sudo xcodebuild -license accept
+flutter doctor -v
 flutter pub get
-flutter build ios --release
 ```
 
-Pour installer l'application sur un iPhone ou la partager à d'autres, il faut la signer et la distribuer via un moyen accepté par Apple (par exemple TestFlight ou l'App Store). Un APK Android ne peut pas être installé sur iPhone.
+Dans `flutter doctor -v`, vérifier que les sections **Flutter** et **Xcode** sont correctement configurées. Si Flutter signale qu'un outil iOS requis manque, installer le composant indiqué puis relancer `flutter doctor -v`.
 
-Ce poste Windows ne dispose pas actuellement du SDK Android ; il ne peut donc pas encore générer l'APK. Vérifier la configuration avec `flutter doctor` après l'installation d'Android Studio. Il ne peut pas compiler iOS.
+#### 2. Configurer la signature Apple dans Xcode
+
+Connecter l'iPhone au Mac par USB, le déverrouiller et accepter **Faire confiance à cet ordinateur** sur l'iPhone. Dans le Terminal, à la racine du projet, ouvrir l'espace de travail iOS :
+
+```bash
+open ios/Runner.xcworkspace
+```
+
+Dans Xcode :
+
+1. Dans le navigateur de projet, sélectionner le projet **Runner**, puis la cible **Runner**.
+2. Ouvrir **Signing & Capabilities** et cocher **Automatically manage signing**.
+3. Dans **Team**, choisir votre équipe Apple. Si aucune équipe n'apparaît, ajouter votre compte Apple dans **Xcode > Settings > Accounts**. Pour un essai sur votre propre téléphone, l'équipe personnelle peut convenir.
+4. Remplacer le **Bundle Identifier** `com.example.salesforceExamTrainer` par un identifiant unique que vous contrôlez, par exemple `com.votredomaine.salesforceexamtrainer`.
+
+L'identifiant doit être unique pour votre application et rester le même pour ses futures mises à jour. Xcode peut demander d'enregistrer l'iPhone pour le développement ou de créer un profil de signature ; accepter ces demandes.
+
+#### 3. Installer et lancer l'application sur l'iPhone
+
+Sur l'iPhone, activer le **Mode développeur** si iOS le demande : **Réglages > Confidentialité et sécurité > Mode développeur**, puis redémarrer et confirmer l'activation. Le nom ou l'emplacement de ce réglage peut varier selon la version d'iOS.
+
+Dans Terminal, afficher les appareils détectés, puis lancer l'application sur l'iPhone :
+
+```bash
+flutter devices
+flutter run -d IDENTIFIANT_AFFICHE
+```
+
+Remplacer `IDENTIFIANT_AFFICHE` par l'identifiant indiqué pour l'iPhone. Flutter compile l'application, la signe pour le développement et l'installe sur l'appareil. Si iOS demande de faire confiance au développeur, suivre les instructions affichées dans **Réglages**. L'iPhone doit rester déverrouillé et connecté au Mac pendant la première installation.
+
+#### 4. Préparer une archive pour distribution
+
+Après avoir configuré la signature et l'identifiant d'application, créer une archive iOS :
+
+```bash
+flutter build ipa --release
+```
+
+Le fichier `.ipa` est généré dans `build/ios/ipa/`. Il ne s'installe pas en ouvrant simplement le fichier, contrairement à un APK Android : il doit être signé et distribué par un moyen autorisé par Apple. Pour partager l'application à des testeurs, utiliser **TestFlight** ; pour la publier, utiliser **App Store Connect**. Ces distributions nécessitent l'adhésion au programme développeur Apple et une signature de distribution valide.
+
+Un APK Android ne peut pas être installé sur iPhone.
 
 ## Format CSV attendu
 
