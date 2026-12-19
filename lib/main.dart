@@ -178,7 +178,9 @@ List<int> createOptionOrder({
   return order;
 }
 
-enum QuizResultAction { retry, continueExam, cancel }
+enum QuizResultAction { retry, continueExam, returnToExams, cancel }
+
+enum CompletedSessionChoice { retry, continueExam }
 
 String createExamSeriesName({
   required String examName,
@@ -253,6 +255,7 @@ class ExamSession {
   int questionCount;
   List<int> questionOrder;
   int batchNumber;
+  bool batchCompleted;
   final Map<String, List<int>> optionOrders;
   final Map<String, int> answers;
   final Set<int> validatedQuestionIndices;
@@ -265,6 +268,7 @@ class ExamSession {
     required this.questionCount,
     required this.questionOrder,
     this.batchNumber = 1,
+    this.batchCompleted = false,
     required this.optionOrders,
     required this.answers,
     Set<int>? validatedQuestionIndices,
@@ -278,6 +282,7 @@ class ExamSession {
         'questionCount': questionCount,
         'questionOrder': questionOrder,
         'batchNumber': batchNumber,
+        'batchCompleted': batchCompleted,
         'optionOrders': optionOrders,
         'answers': answers,
         'validatedQuestionIndices': validatedQuestionIndices.toList(),
@@ -294,6 +299,7 @@ class ExamSession {
         questionCount: json['questionCount'] as int,
         questionOrder: List<int>.from(json['questionOrder'] as List),
         batchNumber: json['batchNumber'] as int? ?? 1,
+        batchCompleted: json['batchCompleted'] as bool? ?? false,
         optionOrders: (json['optionOrders'] as Map).map(
           (key, value) =>
               MapEntry(key.toString(), List<int>.from(value as List)),
@@ -347,6 +353,44 @@ void randomizeSessionOptions(
       session.answers[questionKey] = order.indexOf(selectedOriginalIndex);
     }
   }
+}
+
+bool advanceSessionToNextBatch(
+  ExamSession session,
+  Exam exam, {
+  Random? random,
+}) {
+  final remainingQuestionIndices = List<int>.generate(
+    exam.questions.length,
+    (index) => index,
+  )
+      .where((index) => !session.validatedQuestionIndices.contains(index))
+      .toList();
+  if (remainingQuestionIndices.isEmpty) return false;
+
+  final randomSource = random ?? Random.secure();
+  final nextOrder = createQuestionOrderFromAvailable(
+    availableQuestionIndices: remainingQuestionIndices,
+    selectedCount: min(session.questionCount, remainingQuestionIndices.length),
+    mode: session.orderMode,
+    random: randomSource,
+  );
+  session.batchNumber++;
+  session
+    ..questionOrder = nextOrder
+    ..questionCount = nextOrder.length
+    ..batchCompleted = false
+    ..answers.clear()
+    ..currentPosition = 0
+    ..optionOrders.clear();
+  for (final questionIndex in nextOrder) {
+    session.optionOrders[questionIndex.toString()] = List<int>.generate(
+      exam.questions[questionIndex].options.length,
+      (index) => index,
+    );
+  }
+  randomizeSessionOptions(session, exam, random: randomSource);
+  return true;
 }
 
 class LocalRepository {
@@ -807,23 +851,97 @@ class _HomePageState extends State<HomePage> {
 
     ExamSession? session;
     if (savedSession != null) {
-      session = ExamSession.fromJson(
+      final restoredSession = ExamSession.fromJson(
         Map<String, dynamic>.from(savedSession as Map),
       );
+      session = restoredSession;
       final previousOptionOrders = {
-        for (final entry in session.optionOrders.entries)
+        for (final entry in restoredSession.optionOrders.entries)
           entry.key: List<int>.from(entry.value),
       };
-      normalizeSessionOptionsToCsvOrder(session, exam);
-      randomizeSessionOptions(
-        session,
-        exam,
-        random: Random.secure(),
-        previousOrders: previousOptionOrders,
+      normalizeSessionOptionsToCsvOrder(restoredSession, exam);
+      final currentBatchHasAnswers = restoredSession.questionOrder.every(
+        (questionIndex) =>
+            restoredSession.answers.containsKey(questionIndex.toString()),
       );
+      final currentBatchPassed = restoredSession.batchCompleted &&
+          currentBatchHasAnswers &&
+          restoredSession.questionOrder.every((questionIndex) {
+            final questionKey = questionIndex.toString();
+            final selectedIndex = restoredSession.answers[questionKey]!;
+            return exam.questions[questionIndex].correctIndex ==
+                restoredSession.optionOrders[questionKey]![selectedIndex];
+          });
+      if (restoredSession.batchCompleted &&
+          currentBatchPassed &&
+          restoredSession.validatedQuestionIndices.length <
+              exam.questions.length) {
+        final choice = await showDialog<CompletedSessionChoice>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Série réussie !'),
+            content: const Text(
+              'Veux-tu recommencer cette série ou continuer avec les questions suivantes ?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Annuler'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  CompletedSessionChoice.retry,
+                ),
+                child: const Text('Recommencer cette série'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  CompletedSessionChoice.continueExam,
+                ),
+                child: const Text('Continuer'),
+              ),
+            ],
+          ),
+        );
+        if (choice == null || !mounted) return;
+        if (choice == CompletedSessionChoice.continueExam) {
+          advanceSessionToNextBatch(restoredSession, exam);
+        } else {
+          restoredSession
+            ..batchCompleted = false
+            ..answers.clear()
+            ..currentPosition = 0;
+          randomizeSessionOptions(
+            restoredSession,
+            exam,
+            random: Random.secure(),
+            previousOrders: previousOptionOrders,
+          );
+        }
+      } else if (restoredSession.batchCompleted) {
+        restoredSession
+          ..batchCompleted = false
+          ..answers.clear()
+          ..currentPosition = 0;
+        randomizeSessionOptions(
+          restoredSession,
+          exam,
+          random: Random.secure(),
+          previousOrders: previousOptionOrders,
+        );
+      } else {
+        randomizeSessionOptions(
+          restoredSession,
+          exam,
+          random: Random.secure(),
+          previousOrders: previousOptionOrders,
+        );
+      }
       final normalizedSessions = Map<String, dynamic>.from(sessions)
         ..removeWhere((key, _) => key.startsWith('${exam.id}::'));
-      normalizedSessions[exam.id] = session.toJson();
+      normalizedSessions[exam.id] = restoredSession.toJson();
       _data['sessions'] = normalizedSessions;
       sessionKey = exam.id;
       await _persist();
@@ -919,10 +1037,17 @@ class _HomePageState extends State<HomePage> {
       _data['sessions'] = nextSessions;
       await _persist();
       if (!mounted) return;
-      await _startOrResume(exam);
+      setState(() {});
       return;
     }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _saveHistory(List<dynamic> history) async {
+    final updatedData = Map<String, dynamic>.from(_data)..['history'] = history;
+    await _repository.save(updatedData);
+    if (!mounted) return;
+    setState(() => _data = updatedData);
   }
 
   Future<void> _deleteExam(Exam exam) async {
@@ -1003,7 +1128,9 @@ class _HomePageState extends State<HomePage> {
               context,
               MaterialPageRoute(
                   builder: (_) => HistoryPage(
-                      history: List<dynamic>.from(_data['history'] as List))),
+                        history: List<dynamic>.from(_data['history'] as List),
+                        onHistoryChanged: _saveHistory,
+                      )),
             ),
             icon: const Icon(Icons.bar_chart),
           ),
@@ -1053,19 +1180,64 @@ class _HomePageState extends State<HomePage> {
                     (key) => key == exam.id || key.startsWith('${exam.id}::'),
                   );
                   return Card(
+                    color: hasSession ? const Color(0xFFE8F5E9) : null,
+                    shape: hasSession
+                        ? RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(color: Colors.green.shade300),
+                          )
+                        : null,
                     margin: const EdgeInsets.only(bottom: 12),
                     child: ListTile(
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 8),
-                      leading: const CircleAvatar(
-                        backgroundColor: _salesforcePaleBlue,
-                        foregroundColor: _salesforceBlue,
-                        child: Icon(Icons.quiz_outlined),
+                      leading: CircleAvatar(
+                        backgroundColor: hasSession
+                            ? Colors.green.shade100
+                            : _salesforcePaleBlue,
+                        foregroundColor: hasSession
+                            ? Colors.green.shade800
+                            : _salesforceBlue,
+                        child: const Icon(Icons.quiz_outlined),
                       ),
-                      title: Text(exam.name,
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text(
-                          '${exam.questions.length} questions${hasSession ? ' • Session en cours' : ''}'),
+                      title: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              exam.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color:
+                                    hasSession ? Colors.green.shade800 : null,
+                              ),
+                            ),
+                          ),
+                          if (hasSession) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.green.shade100,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                'Examen en cours',
+                                style: TextStyle(
+                                  color: Colors.green.shade800,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: Text('${exam.questions.length} questions'),
                       trailing: PopupMenuButton<String>(
                         onSelected: (value) {
                           if (value == 'delete') _deleteExam(exam);
@@ -1256,9 +1428,9 @@ class _QuizPageState extends State<QuizPage> {
     final shouldDiscard = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Annuler ce test ?'),
+        title: const Text('Quitter l’examen ?'),
         content: const Text(
-          'La progression et les réponses seront supprimées. Tu pourras choisir à nouveau le mode et le nombre de questions.',
+          'La progression et les réponses seront supprimées. Cet examen ne sera plus indiqué comme en cours et tu repartiras de zéro la prochaine fois.',
         ),
         actions: [
           TextButton(
@@ -1267,7 +1439,7 @@ class _QuizPageState extends State<QuizPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Annuler et recommencer'),
+            child: const Text('Quitter et supprimer la progression'),
           ),
         ],
       ),
@@ -1292,6 +1464,7 @@ class _QuizPageState extends State<QuizPage> {
     if (score == 100) {
       session.validatedQuestionIndices.addAll(session.questionOrder);
     }
+    session.batchCompleted = true;
     await widget.onCompleted(session, score, correct, total);
     if (!mounted) return;
     final action =
@@ -1309,6 +1482,7 @@ class _QuizPageState extends State<QuizPage> {
     if (action == QuizResultAction.retry) {
       session.answers.clear();
       session.currentPosition = 0;
+      session.batchCompleted = false;
       randomizeSessionOptions(
         session,
         widget.exam,
@@ -1316,39 +1490,24 @@ class _QuizPageState extends State<QuizPage> {
       );
       await _save();
     } else if (action == QuizResultAction.continueExam) {
-      final remainingQuestionIndices = List<int>.generate(
-        widget.exam.questions.length,
-        (index) => index,
-      )
-          .where(
-            (index) => !session.validatedQuestionIndices.contains(index),
-          )
-          .toList();
-      if (remainingQuestionIndices.isEmpty) return;
-
-      final random = Random.secure();
-      final nextOrder = createQuestionOrderFromAvailable(
-        availableQuestionIndices: remainingQuestionIndices,
-        selectedCount:
-            min(session.questionCount, remainingQuestionIndices.length),
-        mode: session.orderMode,
-        random: random,
-      );
-      session.batchNumber++;
-      session
-        ..questionOrder = nextOrder
-        ..questionCount = nextOrder.length
-        ..answers.clear()
-        ..currentPosition = 0
-        ..optionOrders.clear();
-      for (final questionIndex in nextOrder) {
-        session.optionOrders[questionIndex.toString()] = List<int>.generate(
-          widget.exam.questions[questionIndex].options.length,
-          (index) => index,
-        );
-      }
-      randomizeSessionOptions(session, widget.exam, random: random);
+      if (!advanceSessionToNextBatch(session, widget.exam)) return;
       await _save();
+    } else if (action == QuizResultAction.returnToExams) {
+      if (score < 100) {
+        session
+          ..batchCompleted = false
+          ..answers.clear()
+          ..currentPosition = 0;
+        randomizeSessionOptions(
+          session,
+          widget.exam,
+          random: Random.secure(),
+        );
+        await _save();
+      }
+      if (mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
     }
   }
 
@@ -1546,7 +1705,7 @@ class ResultPage extends StatelessWidget {
                   ? () =>
                       Navigator.of(context).pop(QuizResultAction.continueExam)
                   : () =>
-                      Navigator.of(context).popUntil((route) => route.isFirst),
+                      Navigator.of(context).pop(QuizResultAction.returnToExams),
               child: Text(remainingQuestionCount > 0
                   ? 'Passer à la série suivante ($nextBatchCount questions)'
                   : 'Terminer l’examen'),
@@ -1605,7 +1764,7 @@ class ResultPage extends StatelessWidget {
           const SizedBox(height: 12),
           TextButton(
             onPressed: () =>
-                Navigator.of(context).popUntil((route) => route.isFirst),
+                Navigator.of(context).pop(QuizResultAction.returnToExams),
             child: const Text('Retour à mes examens'),
           ),
         ],
@@ -1614,15 +1773,109 @@ class ResultPage extends StatelessWidget {
   }
 }
 
-class HistoryPage extends StatelessWidget {
+class HistoryPage extends StatefulWidget {
   final List<dynamic> history;
-  const HistoryPage({super.key, required this.history});
+  final Future<void> Function(List<dynamic> history) onHistoryChanged;
+
+  const HistoryPage({
+    super.key,
+    required this.history,
+    required this.onHistoryChanged,
+  });
+
+  @override
+  State<HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends State<HistoryPage> {
+  late List<dynamic> _history;
+
+  @override
+  void initState() {
+    super.initState();
+    _history = List<dynamic>.from(widget.history);
+  }
+
+  Future<bool> _confirmDeletion({
+    required String title,
+    required String message,
+  }) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Supprimer'),
+            ),
+          ],
+        ),
+      ) ==
+      true;
+
+  Future<void> _deleteResult(int displayedIndex) async {
+    final item =
+        Map<String, dynamic>.from(_history.reversed.toList()[displayedIndex]);
+    final seriesName =
+        item['seriesName'] as String? ?? item['examName'] as String;
+    final confirmed = await _confirmDeletion(
+      title: 'Supprimer ce résultat ?',
+      message: 'Le résultat « $seriesName » sera supprimé définitivement.',
+    );
+    if (!confirmed || !mounted) return;
+
+    final updatedHistory = List<dynamic>.from(_history)
+      ..removeAt(_history.length - 1 - displayedIndex);
+    await _persistHistory(updatedHistory);
+  }
+
+  Future<void> _deleteAllResults() async {
+    final confirmed = await _confirmDeletion(
+      title: 'Effacer tout l’historique ?',
+      message:
+          'Les ${_history.length} résultats seront supprimés définitivement.',
+    );
+    if (!confirmed || !mounted) return;
+    await _persistHistory([]);
+  }
+
+  Future<void> _persistHistory(List<dynamic> updatedHistory) async {
+    try {
+      await widget.onHistoryChanged(updatedHistory);
+      if (!mounted) return;
+      setState(() => _history = updatedHistory);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Historique mis à jour.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Suppression impossible : $error')),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final sorted = history.reversed.toList();
+    final sorted = _history.reversed.toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('Historique des résultats')),
+      appBar: AppBar(
+        title: const Text('Historique des résultats'),
+        actions: [
+          if (_history.isNotEmpty)
+            IconButton(
+              tooltip: 'Effacer tout l’historique',
+              onPressed: _deleteAllResults,
+              icon: const Icon(Icons.delete_sweep_outlined),
+            ),
+        ],
+      ),
       body: sorted.isEmpty
           ? const Center(child: Text('Aucun test terminé pour le moment.'))
           : ListView.builder(
@@ -1645,11 +1898,21 @@ class HistoryPage extends StatelessWidget {
                     ),
                     subtitle: Text(
                         '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year} • ${item['correct']}/${item['total']} bonnes réponses'),
-                    trailing: Text('${item['score']} %',
-                        style: const TextStyle(
-                          color: _salesforceBlue,
-                          fontWeight: FontWeight.bold,
-                        )),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${item['score']} %',
+                            style: const TextStyle(
+                              color: _salesforceBlue,
+                              fontWeight: FontWeight.bold,
+                            )),
+                        IconButton(
+                          tooltip: 'Supprimer ce résultat',
+                          onPressed: () => _deleteResult(index),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },

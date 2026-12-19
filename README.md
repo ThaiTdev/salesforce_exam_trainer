@@ -207,13 +207,16 @@ Conseils :
 - Choix entre l'ordre du fichier CSV et un ordre aléatoire avant chaque quiz.
 - Mélange des réponses à chaque nouvelle série et à chaque reprise d'un quiz ; l'ordre change aussi lors d'un rejeu.
 - Reprise d'une session en cours après fermeture de l'application.
+- Les examens avec une session en cours sont signalés en vert dans la bibliothèque.
+- La croix permet de quitter après confirmation et de supprimer la progression sauvegardée.
 - Suppression à tout moment d'un test sauvegardé depuis le menu de son examen, sans supprimer l'examen.
-- Répétition de toute la série si le score est inférieur à 100 %, jusqu'à sa réussite.
+- Après un échec, la série recommence depuis la première question.
 - Après 100 %, choix entre recommencer la série ou continuer avec les prochaines questions non validées du CSV.
+- À la réouverture d'une série réussie, choix entre la rejouer ou continuer avec la série suivante.
 - Après la réussite d'une série, possibilité de la rejouer ou de passer à la série suivante.
 - L’historique identifie chaque série avec le nom de l’examen, le nombre de questions et son numéro de série.
 - Correction et explications à la fin.
-- Historique local des résultats.
+- Historique local des résultats, avec suppression individuelle ou complète.
 - Suppression d'un examen.
 
 ## Limites à traiter dans les prochaines itérations
