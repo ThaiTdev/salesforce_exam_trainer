@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -163,6 +163,21 @@ List<int> createQuestionOrderFromAvailable({
   return order.take(selectedCount).toList();
 }
 
+List<int> createOptionOrder({
+  required int optionCount,
+  List<int>? previousOrder,
+  Random? random,
+}) {
+  final referenceOrder =
+      previousOrder ?? List<int>.generate(optionCount, (index) => index);
+  final order = List<int>.from(referenceOrder);
+  order.shuffle(random ?? Random.secure());
+  if (listEquals(order, referenceOrder)) {
+    order.add(order.removeAt(0));
+  }
+  return order;
+}
+
 enum QuizResultAction { retry, continueExam, cancel }
 
 String createExamSeriesName({
@@ -306,6 +321,31 @@ void normalizeSessionOptionsToCsvOrder(ExamSession session, Exam exam) {
       exam.questions[questionIndex].options.length,
       (index) => index,
     );
+  }
+}
+
+void randomizeSessionOptions(
+  ExamSession session,
+  Exam exam, {
+  required Random random,
+  Map<String, List<int>> previousOrders = const {},
+}) {
+  for (final questionIndex in session.questionOrder) {
+    final questionKey = questionIndex.toString();
+    final currentOrder = session.optionOrders[questionKey]!;
+    final selectedDisplayIndex = session.answers[questionKey];
+    final selectedOriginalIndex = selectedDisplayIndex == null
+        ? null
+        : currentOrder[selectedDisplayIndex];
+    final order = createOptionOrder(
+      optionCount: exam.questions[questionIndex].options.length,
+      previousOrder: previousOrders[questionKey] ?? currentOrder,
+      random: random,
+    );
+    session.optionOrders[questionKey] = order;
+    if (selectedOriginalIndex != null) {
+      session.answers[questionKey] = order.indexOf(selectedOriginalIndex);
+    }
   }
 }
 
@@ -770,7 +810,17 @@ class _HomePageState extends State<HomePage> {
       session = ExamSession.fromJson(
         Map<String, dynamic>.from(savedSession as Map),
       );
+      final previousOptionOrders = {
+        for (final entry in session.optionOrders.entries)
+          entry.key: List<int>.from(entry.value),
+      };
       normalizeSessionOptionsToCsvOrder(session, exam);
+      randomizeSessionOptions(
+        session,
+        exam,
+        random: Random.secure(),
+        previousOrders: previousOptionOrders,
+      );
       final normalizedSessions = Map<String, dynamic>.from(sessions)
         ..removeWhere((key, _) => key.startsWith('${exam.id}::'));
       normalizedSessions[exam.id] = session.toJson();
@@ -813,6 +863,7 @@ class _HomePageState extends State<HomePage> {
         currentPosition: 0,
         startedAt: DateTime.now(),
       );
+      randomizeSessionOptions(session, exam, random: random);
       _data['sessions'] = {...sessions, sessionKey: session.toJson()};
       await _persist();
     }
@@ -897,6 +948,36 @@ class _HomePageState extends State<HomePage> {
     final sessions = _sessions
       ..removeWhere(
           (key, _) => key == exam.id || key.startsWith('${exam.id}::'));
+    _data['sessions'] = sessions;
+    await _persist();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _deleteSavedSession(Exam exam) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer le test sauvegardé ?'),
+        content: Text(
+          'La progression et les réponses de « ${exam.name} » seront supprimées. L’examen restera dans ta bibliothèque.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    final sessions = _sessions
+      ..removeWhere(
+        (key, _) => key == exam.id || key.startsWith('${exam.id}::'),
+      );
     _data['sessions'] = sessions;
     await _persist();
     if (mounted) setState(() {});
@@ -988,10 +1069,20 @@ class _HomePageState extends State<HomePage> {
                       trailing: PopupMenuButton<String>(
                         onSelected: (value) {
                           if (value == 'delete') _deleteExam(exam);
+                          if (value == 'delete_session') {
+                            _deleteSavedSession(exam);
+                          }
                         },
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(
-                              value: 'delete', child: Text('Supprimer')),
+                        itemBuilder: (_) => [
+                          if (hasSession)
+                            const PopupMenuItem(
+                              value: 'delete_session',
+                              child: Text('Supprimer le test sauvegardé'),
+                            ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Supprimer l’examen'),
+                          ),
                         ],
                       ),
                       onTap: () => _startOrResume(exam),
@@ -1218,6 +1309,11 @@ class _QuizPageState extends State<QuizPage> {
     if (action == QuizResultAction.retry) {
       session.answers.clear();
       session.currentPosition = 0;
+      randomizeSessionOptions(
+        session,
+        widget.exam,
+        random: Random.secure(),
+      );
       await _save();
     } else if (action == QuizResultAction.continueExam) {
       final remainingQuestionIndices = List<int>.generate(
@@ -1230,11 +1326,13 @@ class _QuizPageState extends State<QuizPage> {
           .toList();
       if (remainingQuestionIndices.isEmpty) return;
 
+      final random = Random.secure();
       final nextOrder = createQuestionOrderFromAvailable(
         availableQuestionIndices: remainingQuestionIndices,
         selectedCount:
             min(session.questionCount, remainingQuestionIndices.length),
         mode: session.orderMode,
+        random: random,
       );
       session.batchNumber++;
       session
@@ -1249,6 +1347,7 @@ class _QuizPageState extends State<QuizPage> {
           (index) => index,
         );
       }
+      randomizeSessionOptions(session, widget.exam, random: random);
       await _save();
     }
   }
@@ -1449,13 +1548,13 @@ class ResultPage extends StatelessWidget {
                   : () =>
                       Navigator.of(context).popUntil((route) => route.isFirst),
               child: Text(remainingQuestionCount > 0
-                  ? 'Continuer avec les $nextBatchCount questions suivantes'
+                  ? 'Passer à la série suivante ($nextBatchCount questions)'
                   : 'Terminer l’examen'),
             ),
             TextButton(
               onPressed: () =>
                   Navigator.of(context).pop(QuizResultAction.retry),
-              child: const Text('Recommencer cette série'),
+              child: const Text('Rejouer cette série'),
             ),
             const SizedBox(height: 8),
           ],

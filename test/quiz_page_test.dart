@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:salesforce_exam_trainer/main.dart';
 
 void main() {
@@ -65,6 +69,27 @@ void main() {
     expect(session.answers['0'], 2);
   });
 
+  group('createOptionOrder', () {
+    test('shuffles options away from their CSV order', () {
+      final order = createOptionOrder(optionCount: 4, random: Random(4));
+
+      expect(order.toSet(), {0, 1, 2, 3});
+      expect(order, isNot([0, 1, 2, 3]));
+    });
+
+    test('always changes from the previous order, including two choices', () {
+      final previousOrder = [0, 1];
+      final order = createOptionOrder(
+        optionCount: 2,
+        previousOrder: previousOrder,
+        random: Random(4),
+      );
+
+      expect(order.toSet(), {0, 1});
+      expect(order, isNot(previousOrder));
+    });
+  });
+
   testWidgets('confirmed cancellation returns to choices without saving',
       (tester) async {
     var saveCalls = 0;
@@ -94,7 +119,6 @@ void main() {
       currentPosition: 0,
       startedAt: DateTime(2025),
     );
-
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -169,6 +193,10 @@ void main() {
       currentPosition: 0,
       startedAt: DateTime(2025),
     );
+    final initialOptionOrders = {
+      for (final entry in session.optionOrders.entries)
+        entry.key: List<int>.from(entry.value),
+    };
 
     await tester.pumpWidget(
       MaterialApp(
@@ -185,12 +213,17 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('A').first);
-    await tester.pumpAndSettle();
+    Future<void> tapAnswer(int questionIndex, int originalOptionIndex) async {
+      final displayedIndex = session.optionOrders[questionIndex.toString()]!
+          .indexOf(originalOptionIndex);
+      await tester.tap(find.byType(ListTile).at(displayedIndex));
+      await tester.pumpAndSettle();
+    }
+
+    await tapAnswer(0, 0);
     await tester.tap(find.text('Question suivante'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('A').last);
-    await tester.pumpAndSettle();
+    await tapAnswer(1, 0);
     await tester.tap(find.text('Terminer le test'));
     await tester.pumpAndSettle();
 
@@ -205,25 +238,38 @@ void main() {
     expect(find.text('Question 1 / 2'), findsOneWidget);
     expect(session.answers, isEmpty);
     expect(savedAnswerSnapshots.last, isEmpty);
+    for (final questionIndex in session.questionOrder) {
+      final key = questionIndex.toString();
+      expect(session.optionOrders[key], isNot(initialOptionOrders[key]));
+    }
 
-    await tester.tap(find.text('B').last);
-    await tester.pumpAndSettle();
+    await tapAnswer(0, 1);
     await tester.tap(find.text('Question suivante'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('A').last);
-    await tester.pumpAndSettle();
+    await tapAnswer(1, 0);
     await tester.tap(find.text('Terminer le test'));
     await tester.pumpAndSettle();
 
     expect(find.text('Examen entièrement validé !'), findsOneWidget);
     expect(completedScores, [50, 100]);
-    expect(session.answers, {'0': 1, '1': 0});
+    expect(session.answers, {
+      '0': session.optionOrders['0']!.indexOf(1),
+      '1': session.optionOrders['1']!.indexOf(0),
+    });
 
-    await tester.tap(find.text('Recommencer cette série'));
+    final completedOptionOrders = {
+      for (final entry in session.optionOrders.entries)
+        entry.key: List<int>.from(entry.value),
+    };
+    await tester.tap(find.text('Rejouer cette série'));
     await tester.pumpAndSettle();
     expect(find.text('Première question'), findsOneWidget);
     expect(session.questionOrder, [0, 1]);
     expect(session.answers, isEmpty);
+    for (final questionIndex in session.questionOrder) {
+      final key = questionIndex.toString();
+      expect(session.optionOrders[key], isNot(completedOptionOrders[key]));
+    }
   });
 
   testWidgets('continues with the next unvalidated CSV questions',
@@ -277,7 +323,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Série validée !'), findsOneWidget);
 
-    await tester.tap(find.text('Continuer avec les 2 questions suivantes'));
+    await tester.tap(find.text('Passer à la série suivante (2 questions)'));
     await tester.pumpAndSettle();
 
     expect(find.text('Question 3'), findsOneWidget);
@@ -329,5 +375,66 @@ void main() {
       find.text('Agentforce_Specialist_10_questions_series_1'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('deletes a saved test without deleting its exam', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'salesforce_exam_trainer.data': jsonEncode({
+        'exams': [
+          Exam(
+            id: 'exam-1',
+            name: 'Examen de test',
+            fileName: 'examen.csv',
+            questions: const [
+              Question(
+                question: 'Question ?',
+                options: ['A', 'B'],
+                correctIndex: 0,
+                explanation: '',
+              ),
+            ],
+          ).toJson(),
+        ],
+        'sessions': {
+          'exam-1': ExamSession(
+            examId: 'exam-1',
+            questionCount: 1,
+            questionOrder: [0],
+            optionOrders: {
+              '0': [0, 1]
+            },
+            answers: {'0': 1},
+            currentPosition: 0,
+            startedAt: DateTime(2025),
+          ).toJson(),
+        },
+        'history': [],
+      }),
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: HomePage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 questions • Session en cours'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Examen de test'),
+        matching: find.byType(PopupMenuButton<String>),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer le test sauvegardé'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Examen de test'), findsOneWidget);
+    expect(find.text('1 questions • Session en cours'), findsNothing);
+    final preferences = await SharedPreferences.getInstance();
+    final storedData = jsonDecode(
+      preferences.getString('salesforce_exam_trainer.data')!,
+    ) as Map<String, dynamic>;
+    expect(storedData['sessions'], isEmpty);
+    expect(storedData['exams'], hasLength(1));
   });
 }
