@@ -1340,7 +1340,12 @@ class _QuestionCountDialogState extends State<_QuestionCountDialog> {
   @override
   void initState() {
     super.initState();
-    count = min(10, widget.max);
+    final availableCounts = ([3, 5, 10, 20, 30, 50, widget.max]
+        .toSet()
+        .where((value) => value <= widget.max && value > 0)
+        .toList()
+      ..sort());
+    count = availableCounts.contains(10) ? 10 : availableCounts.last;
   }
 
   @override
@@ -1354,7 +1359,7 @@ class _QuestionCountDialogState extends State<_QuestionCountDialog> {
             const SizedBox(height: 12),
             DropdownButtonFormField<int>(
               initialValue: count,
-              items: ([10, 20, 30, 50, widget.max]
+              items: ([3, 5, 10, 20, 30, 50, widget.max]
                       .toSet()
                       .where((v) => v <= widget.max && v > 0)
                       .toList()

@@ -745,4 +745,42 @@ void main() {
     expect(restartedSession.answers, isEmpty);
     expect(restartedSession.currentPosition, 0);
   });
+
+  testWidgets('offers 3 and 5 question exam lengths', (tester) async {
+    final exam = Exam(
+      id: 'exam-short',
+      name: 'Examen court',
+      fileName: 'examen_court.csv',
+      questions: [
+        for (var i = 0; i < 5; i++)
+          Question(
+            question: 'Question ${i + 1}',
+            options: const ['Choix A', 'Choix B'],
+            correctIndex: 0,
+            explanation: '',
+          ),
+      ],
+    );
+    SharedPreferences.setMockInitialValues({
+      'salesforce_exam_trainer.data': jsonEncode({
+        'exams': [exam.toJson()],
+        'sessions': <String, dynamic>{},
+        'history': <dynamic>[],
+      }),
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Examen court'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ordre du CSV'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Préparer mon examen'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+
+    expect(find.text('3'), findsOneWidget);
+    expect(find.text('5'), findsWidgets);
+  });
 }
