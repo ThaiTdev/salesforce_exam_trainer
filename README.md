@@ -204,6 +204,9 @@ Conseils :
 - Import d'un CSV depuis le sélecteur de fichiers.
 - Validation des colonnes et des bonnes réponses.
 - Bibliothèque d'examens avec nom déduit du fichier.
+- Au clic sur un examen, choix entre l'entraînement actuel et un examen blanc chronométré (durée et nombre de questions configurables).
+- En examen blanc, possibilité de passer une question, d'y revenir à tout moment, puis de soumettre les réponses une fois toutes les questions répondues ; à l'expiration du temps, les réponses sont soumises automatiquement.
+- Le résultat d'un examen blanc indique les réponses manquantes et applique un seuil de réussite de 90 %.
 - Choix entre l'ordre du fichier CSV et un ordre aléatoire avant chaque quiz.
 - Mélange des réponses à chaque nouvelle série et à chaque reprise d'un quiz ; l'ordre change aussi lors d'un rejeu.
 - Reprise d'une session en cours après fermeture de l'application.

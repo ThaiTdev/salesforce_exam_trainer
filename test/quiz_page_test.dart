@@ -6,6 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:salesforce_exam_trainer/main.dart';
 
+Future<void> chooseTrainingMode(WidgetTester tester) async {
+  await tester.tap(find.text('Entraînement'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   test('session persists validated question indices and reads legacy data', () {
     final session = ExamSession(
@@ -38,6 +43,35 @@ void main() {
     );
     expect(ExamSession.fromJson(legacyData).batchNumber, 1);
     expect(ExamSession.fromJson(legacyData).batchCompleted, isFalse);
+  });
+
+  test('real exam settings persist with the session', () {
+    final session = ExamSession(
+      examId: 'exam-1',
+      mode: ExamMode.real,
+      durationMinutes: 45,
+      questionCount: 2,
+      questionOrder: [0, 1],
+      optionOrders: {
+        '0': [0, 1],
+        '1': [0, 1],
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt: DateTime(2025),
+    );
+
+    final restored = ExamSession.fromJson(session.toJson());
+
+    expect(restored.mode, ExamMode.real);
+    expect(restored.durationMinutes, 45);
+    expect(
+        ExamSession.fromJson({
+          ...session.toJson(),
+          'mode': null,
+          'durationMinutes': null,
+        }).mode,
+        ExamMode.training);
   });
 
   test('normalizing legacy shuffled options preserves the selected answer', () {
@@ -393,6 +427,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Examen de reprise'));
     await tester.pumpAndSettle();
+    await chooseTrainingMode(tester);
 
     expect(find.text('Question 2'), findsOneWidget);
     await tester.tap(find.text('Terminer le test'));
@@ -409,6 +444,7 @@ void main() {
     expect(find.text('Examen de reprise'), findsOneWidget);
     await tester.tap(find.text('Examen de reprise'));
     await tester.pumpAndSettle();
+    await chooseTrainingMode(tester);
     expect(find.text('Série réussie !'), findsOneWidget);
     await tester.tap(find.text('Continuer'));
     await tester.pumpAndSettle();
@@ -469,6 +505,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Test en échec'));
     await tester.pumpAndSettle();
+    await chooseTrainingMode(tester);
     await tester.tap(find.text('Terminer le test'));
     await tester.pumpAndSettle();
     expect(find.text('Série non validée'), findsOneWidget);
@@ -482,6 +519,7 @@ void main() {
 
     await tester.tap(find.text('Test en échec'));
     await tester.pumpAndSettle();
+    await chooseTrainingMode(tester);
     expect(find.text('Question 1'), findsOneWidget);
     expect(find.text('Question 1 / 2'), findsOneWidget);
     final preferences = await SharedPreferences.getInstance();
@@ -644,7 +682,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Supprimer le test sauvegardé'));
+    await tester.tap(find.text('Supprimer les progressions sauvegardées'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Supprimer').last);
     await tester.pumpAndSettle();
@@ -705,6 +743,7 @@ void main() {
     expect(find.text('Examen en cours'), findsOneWidget);
     await tester.tap(find.text('Examen à abandonner'));
     await tester.pumpAndSettle();
+    await chooseTrainingMode(tester);
     await tester.tap(find.byTooltip('Annuler le test'));
     await tester.pumpAndSettle();
     expect(find.text('Quitter l’examen ?'), findsOneWidget);
@@ -721,6 +760,7 @@ void main() {
 
     await tester.tap(find.text('Examen à abandonner'));
     await tester.pumpAndSettle();
+    await chooseTrainingMode(tester);
     expect(find.text('Ordre des questions'), findsOneWidget);
     await tester.tap(find.text('Ordre du CSV'));
     await tester.pumpAndSettle();
@@ -773,6 +813,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Examen court'));
     await tester.pumpAndSettle();
+    await chooseTrainingMode(tester);
     await tester.tap(find.text('Ordre du CSV'));
     await tester.pumpAndSettle();
 
@@ -782,5 +823,312 @@ void main() {
 
     expect(find.text('3'), findsOneWidget);
     expect(find.text('5'), findsWidgets);
+  });
+
+  testWidgets('real exam lets the user skip and return to questions',
+      (tester) async {
+    var completedScore = -1;
+    final exam = Exam(
+      id: 'real-exam',
+      name: 'Examen blanc',
+      fileName: 'examen.csv',
+      questions: List.generate(
+        3,
+        (index) => Question(
+          question: 'Question réelle ${index + 1}',
+          options: const ['Choix A', 'Choix B'],
+          correctIndex: 0,
+          explanation: '',
+        ),
+      ),
+    );
+    final session = ExamSession(
+      examId: exam.id,
+      mode: ExamMode.real,
+      durationMinutes: 30,
+      questionCount: 3,
+      questionOrder: [0, 1, 2],
+      optionOrders: {
+        '0': [0, 1],
+        '1': [0, 1],
+        '2': [0, 1],
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt: DateTime.now(),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QuizPage(
+          exam: exam,
+          session: session,
+          onChanged: (_) async {},
+          onCompleted: (_, score, __, ___) async {
+            completedScore = score;
+          },
+        ),
+      ),
+    );
+
+    expect(find.text('Question réelle 1'), findsOneWidget);
+    final countdown = tester.widget<Text>(
+      find.byKey(const Key('exam-countdown')),
+    );
+    expect(countdown.style?.color, Colors.green.shade700);
+    expect(countdown.style?.fontSize, 32);
+    await tester.tap(find.text('Suivante'));
+    await tester.pumpAndSettle();
+    expect(find.text('Question réelle 2'), findsOneWidget);
+
+    await tester.tap(find.textContaining('Naviguer entre les questions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Question réelle 3'), findsOneWidget);
+    await tester.tap(find.text('Choix A'));
+    await tester.pumpAndSettle();
+
+    final submitButton = find.widgetWithText(
+      FilledButton,
+      'Soumettre l’examen',
+    );
+    expect(tester.widget<FilledButton>(submitButton).onPressed, isNull);
+
+    await tester.tap(find.textContaining('Naviguer entre les questions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choix A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Naviguer entre les questions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choix A'));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<FilledButton>(submitButton).onPressed, isNotNull);
+    await tester.tap(find.text('Soumettre l’examen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Soumettre'));
+    await tester.pumpAndSettle();
+
+    expect(completedScore, 100);
+    expect(find.text('Examen blanc validé !'), findsOneWidget);
+    expect(find.text('Ta réponse : sans réponse'), findsNothing);
+  });
+
+  testWidgets('real exam setup saves the chosen duration and question count',
+      (tester) async {
+    final exam = Exam(
+      id: 'setup-exam',
+      name: 'Examen à configurer',
+      fileName: 'examen.csv',
+      questions: List.generate(
+        3,
+        (index) => Question(
+          question: 'Question ${index + 1}',
+          options: const ['Choix A', 'Choix B'],
+          correctIndex: 0,
+          explanation: '',
+        ),
+      ),
+    );
+    SharedPreferences.setMockInitialValues({
+      'salesforce_exam_trainer.data': jsonEncode({
+        'exams': [exam.toJson()],
+        'sessions': <String, dynamic>{},
+        'history': <dynamic>[],
+      }),
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Examen à configurer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Examen blanc chronométré'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), '25');
+    await tester.enterText(find.byType(TextField).at(1), '2');
+    await tester.tap(find.text('Commencer'));
+    await tester.pumpAndSettle();
+
+    final preferences = await SharedPreferences.getInstance();
+    final storedData = jsonDecode(
+      preferences.getString('salesforce_exam_trainer.data')!,
+    ) as Map<String, dynamic>;
+    final session = ExamSession.fromJson(
+      Map<String, dynamic>.from(
+        (storedData['sessions'] as Map)['${exam.id}::real'] as Map,
+      ),
+    );
+    expect(session.mode, ExamMode.real);
+    expect(session.durationMinutes, 25);
+    expect(session.questionCount, 2);
+    expect(find.text('Question 1 / 2'), findsOneWidget);
+  });
+
+  testWidgets('real exam submits automatically when its time expires',
+      (tester) async {
+    var completedScore = -1;
+    final exam = Exam(
+      id: 'expired-exam',
+      name: 'Examen expiré',
+      fileName: 'examen.csv',
+      questions: const [
+        Question(
+          question: 'Question chronométrée',
+          options: ['Choix A', 'Choix B'],
+          correctIndex: 0,
+          explanation: '',
+        ),
+      ],
+    );
+    final session = ExamSession(
+      examId: exam.id,
+      mode: ExamMode.real,
+      durationMinutes: 1,
+      questionCount: 1,
+      questionOrder: [0],
+      optionOrders: {
+        '0': [0, 1],
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt:
+          DateTime.now().subtract(const Duration(minutes: 1, seconds: 1)),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QuizPage(
+          exam: exam,
+          session: session,
+          onChanged: (_) async {},
+          onCompleted: (_, score, __, ___) async {
+            completedScore = score;
+          },
+        ),
+      ),
+    );
+    await tester.pump(const Duration(minutes: 1, seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(completedScore, 0);
+    expect(find.text('Temps écoulé — examen non validé'), findsOneWidget);
+    expect(find.text('Ta réponse : sans réponse'), findsOneWidget);
+    expect(
+      find.textContaining('Tu n’as pas répondu à toutes les questions.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('90 % est requis'), findsOneWidget);
+  });
+
+  testWidgets('real exam timer turns red during its final minute',
+      (tester) async {
+    final exam = Exam(
+      id: 'warning-exam',
+      name: 'Examen presque terminé',
+      fileName: 'examen.csv',
+      questions: const [
+        Question(
+          question: 'Question chronométrée',
+          options: ['Choix A', 'Choix B'],
+          correctIndex: 0,
+          explanation: '',
+        ),
+      ],
+    );
+    final session = ExamSession(
+      examId: exam.id,
+      mode: ExamMode.real,
+      durationMinutes: 30,
+      questionCount: 1,
+      questionOrder: [0],
+      optionOrders: {
+        '0': [0, 1],
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt: DateTime.now().subtract(
+        const Duration(minutes: 29, seconds: 10),
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QuizPage(
+          exam: exam,
+          session: session,
+          onChanged: (_) async {},
+          onCompleted: (_, __, ___, ____) async {},
+        ),
+      ),
+    );
+
+    final timer = tester.widget<Text>(
+      find.byKey(const Key('exam-countdown')),
+    );
+    expect(timer.style?.color, Colors.red.shade700);
+    expect(timer.style?.fontWeight, FontWeight.bold);
+  });
+
+  testWidgets('real exam requires at least 90 percent to pass', (tester) async {
+    final exam = Exam(
+      id: 'threshold-exam',
+      name: 'Examen seuil',
+      fileName: 'examen.csv',
+      questions: List.generate(
+        10,
+        (index) => Question(
+          question: 'Question ${index + 1}',
+          options: const ['Choix A', 'Choix B'],
+          correctIndex: index == 9 ? 1 : 0,
+          explanation: '',
+        ),
+      ),
+    );
+    final session = ExamSession(
+      examId: exam.id,
+      mode: ExamMode.real,
+      durationMinutes: 30,
+      questionCount: 10,
+      questionOrder: List.generate(10, (index) => index),
+      optionOrders: {
+        for (var index = 0; index < 10; index++) '$index': [0, 1],
+      },
+      answers: {
+        for (var index = 0; index < 10; index++) '$index': 0,
+      },
+      currentPosition: 0,
+      startedAt: DateTime.now(),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResultPage(
+          exam: exam,
+          session: session,
+          score: 89,
+          correct: 9,
+          remainingQuestionCount: 10,
+        ),
+      ),
+    );
+    expect(find.text('Examen blanc non validé'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResultPage(
+          exam: exam,
+          session: session,
+          score: 90,
+          correct: 9,
+          remainingQuestionCount: 10,
+        ),
+      ),
+    );
+    expect(find.text('Examen blanc validé !'), findsOneWidget);
   });
 }
