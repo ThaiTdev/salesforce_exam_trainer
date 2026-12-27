@@ -266,8 +266,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Série non validée'), findsOneWidget);
-    expect(find.text('Toute la série sera rejouée jusqu’à obtenir 100 %.'),
-        findsOneWidget);
+    expect(find.byKey(const Key('series-celebration')), findsOneWidget);
+    expect(
+      find.textContaining('Allez, courage, tu y es presque !'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Toute la série sera rejouée jusqu’à obtenir 100 %.'),
+      findsOneWidget,
+    );
     expect(completedScores, [50]);
 
     await tester.tap(find.text('Rejouer les 2 questions'));
@@ -351,15 +358,49 @@ void main() {
       ),
     );
 
+    expect(find.text('Bonne révision !'), findsOneWidget);
+    expect(find.byKey(const Key('quiz-welcome-bubble')), findsOneWidget);
+
     await tester.tap(find.text('Choix A').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Question suivante'));
     await tester.pumpAndSettle();
+    expect(find.text('Bonne révision !'), findsNothing);
     await tester.tap(find.text('Choix A').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Terminer le test'));
     await tester.pumpAndSettle();
     expect(find.text('Série validée !'), findsOneWidget);
+    expect(
+      find.text(
+        'Bravo ! Plus que 3 questions et tu seras prêt à tenter l’examen blanc !',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('series-celebration')), findsOneWidget);
+    expect(
+        find.byKey(const Key('result-encouragement-bubble')), findsOneWidget);
+    expect(
+      tester
+          .getRect(find.byKey(const Key('result-encouragement-bubble')))
+          .right,
+      lessThan(tester.getRect(find.byKey(const Key('result-mascot'))).left),
+    );
+    expect(
+      tester
+          .getRect(find.byKey(const Key('result-encouragement-bubble')))
+          .width,
+      lessThanOrEqualTo(300),
+    );
+    expect(
+      tester
+          .getRect(find.byKey(const Key('result-encouragement-bubble')))
+          .center
+          .dy,
+      lessThan(
+        tester.getRect(find.byKey(const Key('result-mascot'))).center.dy,
+      ),
+    );
 
     await tester.tap(
       find.text('Choisir le nombre de questions pour la série suivante').first,
@@ -396,6 +437,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Examen entièrement validé !'), findsOneWidget);
+    expect(
+      find.text('Félicitations ! Tu es prêt pour l’examen blanc !'),
+      findsOneWidget,
+    );
     expect(session.validatedQuestionIndices, {0, 1, 2, 3, 4});
     expect(find.text('Terminer l’examen'), findsOneWidget);
   });
@@ -586,6 +631,48 @@ void main() {
     );
   });
 
+  testWidgets('home welcomes the user with the mascot in both library states',
+      (tester) async {
+    final exam = Exam(
+      id: 'welcome-exam',
+      name: 'Examen de bienvenue',
+      fileName: 'examen.csv',
+      questions: const [
+        Question(
+          question: 'Question ?',
+          options: ['A', 'B'],
+          correctIndex: 0,
+          explanation: '',
+        ),
+      ],
+    );
+    SharedPreferences.setMockInitialValues({
+      'salesforce_exam_trainer.data': jsonEncode({
+        'exams': [exam.toJson()],
+        'sessions': {},
+        'history': [],
+      }),
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-welcome')), findsOneWidget);
+    expect(find.text('Prépare ta certification à ton rythme.'), findsOneWidget);
+    expect(find.byKey(const Key('home-welcome-bubble')), findsOneWidget);
+    expect(find.text('Hello !'), findsNothing);
+
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(
+      'salesforce_exam_trainer.data',
+      jsonEncode({'exams': [], 'sessions': {}, 'history': []}),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const MaterialApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-welcome')), findsNothing);
+    expect(find.text('Hello !'), findsOneWidget);
+  });
+
   testWidgets(
       'history result offers replay for the full series or one question',
       (tester) async {
@@ -700,6 +787,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Rejeu réussi !'), findsOneWidget);
+    expect(find.byKey(const Key('series-celebration')), findsNothing);
     expect(session.validatedQuestionIndices, isEmpty);
     await tester.scrollUntilVisible(
       find.text('Retour à l’historique'),
@@ -1219,6 +1307,10 @@ void main() {
 
     expect(completedScore, 0);
     expect(find.text('Temps écoulé — examen non validé'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Ta réponse : sans réponse'),
+      300,
+    );
     expect(find.text('Ta réponse : sans réponse'), findsOneWidget);
     expect(
       find.textContaining('Tu n’as pas répondu à toutes les questions.'),

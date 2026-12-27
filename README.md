@@ -204,6 +204,7 @@ Conseils :
 - Import d'un CSV depuis le sélecteur de fichiers.
 - Validation des colonnes et des bonnes réponses.
 - Bibliothèque d'examens avec nom déduit du fichier.
+- Mascotte Agentforce : un message de bienvenue dans une bulle sur l’accueil, « Bonne révision ! » au début du quiz et des félicitations ou encouragements dans la même bulle sur les résultats. L’image stockée localement.
 - Au clic sur un examen, choix entre l'entraînement actuel et un examen blanc chronométré (durée et nombre de questions configurables).
 - En examen blanc, possibilité de passer une question, d'y revenir à tout moment, puis de soumettre les réponses une fois toutes les questions répondues ; à l'expiration du temps, les réponses sont soumises automatiquement.
 - Le résultat d'un examen blanc indique les réponses manquantes et applique un seuil de réussite de 90 %.

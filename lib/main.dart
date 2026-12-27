@@ -22,6 +22,7 @@ const _salesforceSkyBlue = Color(0xFF00A1E0);
 const _salesforceNavy = Color(0xFF032D60);
 const _salesforcePaleBlue = Color(0xFFEAF5FE);
 const _salesforceBorder = Color(0xFFD8E6F0);
+const _mascotAsset = 'assets/agentforce_mascot.png';
 const _realExamPassingScore = 90;
 
 class ExamTrainerApp extends StatelessWidget {
@@ -1322,6 +1323,8 @@ class _HomePageState extends State<HomePage> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
               children: [
+                const _WelcomeBanner(),
+                const SizedBox(height: 16),
                 Text('Mes examens',
                     style: Theme.of(context)
                         .textTheme
@@ -1426,6 +1429,45 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+class _WelcomeBanner extends StatelessWidget {
+  const _WelcomeBanner();
+
+  @override
+  Widget build(BuildContext context) => Card(
+        key: const Key('home-welcome'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Flexible(
+                fit: FlexFit.loose,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: const _MascotSpeechBubble(
+                    message: 'Prépare ta certification à ton rythme.',
+                    color: _salesforceBlue,
+                    bubbleKey: Key('home-welcome-bubble'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const _MascotSpeechDots(color: _salesforceBlue),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 80,
+                height: 80,
+                child: Image.asset(
+                  _mascotAsset,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'Mascotte Agentforce',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
 class _EmptyState extends StatelessWidget {
   const _EmptyState();
 
@@ -1436,18 +1478,7 @@ class _EmptyState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: _salesforcePaleBlue,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: const Icon(
-                  Icons.cloud_upload_outlined,
-                  size: 56,
-                  color: _salesforceBlue,
-                ),
-              ),
+              const _MascotGreeting(),
               const SizedBox(height: 16),
               Text('Ta bibliothèque est vide',
                   style: Theme.of(context).textTheme.titleLarge),
@@ -1457,6 +1488,164 @@ class _EmptyState extends StatelessWidget {
                   textAlign: TextAlign.center),
             ],
           ),
+        ),
+      );
+}
+
+class _MascotGreeting extends StatelessWidget {
+  final String message;
+
+  const _MascotGreeting({this.message = 'Hello !'});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 120,
+        height: 112,
+        child: Stack(
+          children: [
+            Positioned(
+              right: 0,
+              bottom: 0,
+              width: 100,
+              height: 92,
+              child: Image.asset(
+                _mascotAsset,
+                fit: BoxFit.contain,
+                semanticLabel: 'Mascotte Agentforce',
+              ),
+            ),
+            Positioned(
+              left: 0,
+              top: 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: _salesforceBlue, width: 1.5),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x26032D60),
+                      blurRadius: 3,
+                      offset: Offset(1, 2),
+                    ),
+                  ],
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  child: Text(
+                    message,
+                    style: TextStyle(
+                      color: _salesforceNavy,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class _MascotSpeechBubble extends StatelessWidget {
+  final String message;
+  final Color color;
+  final Key? bubbleKey;
+  final Key? messageKey;
+
+  const _MascotSpeechBubble({
+    required this.message,
+    required this.color,
+    this.bubbleKey,
+    this.messageKey,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: bubbleKey,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: color, width: 1.5),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x26032D60),
+              blurRadius: 3,
+              offset: Offset(1, 2),
+            ),
+          ],
+        ),
+        child: Text(
+          message,
+          key: messageKey,
+          style: TextStyle(
+            color: color,
+            fontWeight: FontWeight.bold,
+            fontSize: 16,
+          ),
+        ),
+      );
+}
+
+class _MascotSpeechDots extends StatelessWidget {
+  final Color color;
+
+  const _MascotSpeechDots({required this.color});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 29,
+        height: 38,
+        child: Stack(
+          children: [
+            Positioned(
+              left: 0,
+              top: 17,
+              child: _MascotSpeechDot(
+                size: 10,
+                color: color,
+              ),
+            ),
+            Positioned(
+              left: 12,
+              top: 8,
+              child: _MascotSpeechDot(
+                size: 7,
+                color: color,
+              ),
+            ),
+            Positioned(
+              right: 0,
+              top: 0,
+              child: _MascotSpeechDot(
+                size: 5,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class _MascotSpeechDot extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const _MascotSpeechDot({
+    required this.size,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          shape: BoxShape.circle,
+          border: Border.all(color: color, width: 1.2),
         ),
       );
 }
@@ -2079,6 +2268,38 @@ class _QuizPageState extends State<QuizPage> {
       body: ListView(
         padding: const EdgeInsets.all(18),
         children: [
+          if (!widget.historyReplay && session.currentPosition == 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Row(
+                children: [
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 300),
+                      child: const _MascotSpeechBubble(
+                        message: 'Bonne révision !',
+                        color: _salesforceBlue,
+                        bubbleKey: Key('quiz-welcome-bubble'),
+                        messageKey: Key('quiz-welcome-message'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const _MascotSpeechDots(color: _salesforceBlue),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 64,
+                    height: 64,
+                    child: Image.asset(
+                      _mascotAsset,
+                      fit: BoxFit.contain,
+                      semanticLabel: 'Mascotte Agentforce',
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (realExam) ...[
             Card(
               color: _remainingSeconds <= 60
@@ -2281,161 +2502,334 @@ class ResultPage extends StatelessWidget {
                     ? 'Série validée !'
                     : 'Examen entièrement validé !'
                 : 'Série non validée';
+    final feedbackMessage = historyReplay
+        ? passed
+            ? 'Bravo ! Rejeu terminé.'
+            : 'Allez, courage, tu y es presque !'
+        : realExam
+            ? passed
+                ? 'Bravo ! Examen blanc validé !'
+                : 'Allez, courage, tu y es presque !'
+            : passed
+                ? remainingQuestionCount > 0
+                    ? remainingQuestionCount == 1
+                        ? 'Bravo ! Plus qu’une question et tu seras prêt à '
+                            'tenter l’examen blanc !'
+                        : 'Bravo ! Plus que $remainingQuestionCount questions '
+                            'et tu seras prêt à tenter l’examen blanc !'
+                    : 'Félicitations ! Tu es prêt pour l’examen blanc !'
+                : 'Allez, courage, tu y es presque !';
     return Scaffold(
       appBar: AppBar(title: const Text('Résultat du test')),
-      body: ListView(
-        padding: const EdgeInsets.all(22),
+      body: Stack(
         children: [
-          Icon(passed ? Icons.verified : Icons.refresh,
-              size: 72, color: passed ? Colors.green : Colors.orange),
-          const SizedBox(height: 12),
-          Text(title,
-              textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 20),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(22),
-              child: Column(
+          ListView(
+            padding: const EdgeInsets.all(22),
+            children: [
+              Icon(passed ? Icons.verified : Icons.refresh,
+                  size: 72, color: passed ? Colors.green : Colors.orange),
+              const SizedBox(height: 12),
+              Text(title,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context)
+                      .textTheme
+                      .headlineSmall
+                      ?.copyWith(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text('$score %',
-                      style:
-                          Theme.of(context).textTheme.displayMedium?.copyWith(
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: Transform.translate(
+                      offset: const Offset(0, -8),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 300),
+                        child: _MascotSpeechBubble(
+                          message: feedbackMessage,
+                          color: passed
+                              ? Colors.green.shade700
+                              : Colors.orange.shade800,
+                          bubbleKey: const Key('result-encouragement-bubble'),
+                          messageKey: const Key('result-encouragement'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  _MascotSpeechDots(
+                    color:
+                        passed ? Colors.green.shade700 : Colors.orange.shade800,
+                  ),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    key: const Key('result-mascot'),
+                    width: 120,
+                    height: 112,
+                    child: Image.asset(
+                      _mascotAsset,
+                      fit: BoxFit.contain,
+                      semanticLabel: 'Mascotte Agentforce',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    children: [
+                      Text('$score %',
+                          style: Theme.of(context)
+                              .textTheme
+                              .displayMedium
+                              ?.copyWith(
                                 color: _salesforceBlue,
                                 fontWeight: FontWeight.bold,
                               )),
-                  Text(
-                      '$correct bonne(s) réponse(s) sur ${session.questionCount}'),
-                  const SizedBox(height: 10),
-                  Text(
-                      historyReplay
-                          ? 'Ce rejeu n’a pas modifié ta progression.'
-                          : realExam
-                              ? [
-                                  if (timeExpired) 'Temps écoulé.',
-                                  if (unansweredCount > 0)
-                                    'Tu n’as pas répondu à toutes les questions.',
-                                  'Ton taux de réussite est de $score %. Un taux d’au moins $_realExamPassingScore % est requis pour valider l’examen.',
-                                ].join(' ')
-                              : passed
-                                  ? remainingQuestionCount > 0
-                                      ? '$remainingQuestionCount question(s) du fichier restent à valider.'
-                                      : 'Toutes les questions du fichier sont validées.'
-                                  : 'Toute la série sera rejouée jusqu’à obtenir 100 %.',
-                      textAlign: TextAlign.center),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          if (historyReplay) ...[
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(QuizResultAction.retry),
-              child: const Text('Rejouer'),
-            ),
-            const SizedBox(height: 8),
-          ] else if (!realExam && !passed) ...[
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(QuizResultAction.retry),
-              child: Text('Rejouer les ${session.questionCount} questions'),
-            ),
-            const SizedBox(height: 16),
-          ] else if (!realExam) ...[
-            FilledButton(
-              onPressed: remainingQuestionCount > 0
-                  ? () => onContinue()
-                  : () =>
-                      Navigator.of(context).pop(QuizResultAction.returnToExams),
-              child: Text(remainingQuestionCount > 0
-                  ? 'Choisir le nombre de questions pour la série suivante'
-                  : 'Terminer l’examen'),
-            ),
-            TextButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(QuizResultAction.retry),
-              child: const Text('Rejouer cette série'),
-            ),
-            const SizedBox(height: 8),
-          ],
-          const Text('Correction détaillée',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-          const SizedBox(height: 8),
-          ...session.questionOrder.asMap().entries.map((entry) {
-            final qIndex = entry.value;
-            final q = exam.questions[qIndex];
-            final selectedDisplay = session.answers[qIndex.toString()];
-            final selectedOriginal = selectedDisplay == null
-                ? null
-                : session.optionOrders[qIndex.toString()]![selectedDisplay];
-            final isCorrect = selectedOriginal == q.correctIndex;
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                            selectedOriginal == null
-                                ? Icons.help_outline
-                                : isCorrect
-                                    ? Icons.check_circle
-                                    : Icons.cancel,
-                            color: selectedOriginal == null
-                                ? Colors.grey
-                                : isCorrect
-                                    ? Colors.green
-                                    : Colors.red),
-                        const SizedBox(width: 8),
-                        Expanded(
-                            child: Text('Question ${entry.key + 1}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold))),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(q.question),
-                    const SizedBox(height: 8),
-                    Text(
-                      selectedOriginal == null
-                          ? 'Ta réponse : sans réponse'
-                          : 'Ta réponse : ${q.options[selectedOriginal]}',
-                    ),
-                    Text('Bonne réponse : ${q.options[q.correctIndex]}',
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                    if (q.explanation.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      const Text('Explication',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      Text(q.explanation),
+                      Text(
+                          '$correct bonne(s) réponse(s) sur ${session.questionCount}'),
+                      const SizedBox(height: 10),
+                      Text(
+                          historyReplay
+                              ? 'Ce rejeu n’a pas modifié ta progression.'
+                              : realExam
+                                  ? [
+                                      if (timeExpired) 'Temps écoulé.',
+                                      if (unansweredCount > 0)
+                                        'Tu n’as pas répondu à toutes les questions.',
+                                      'Ton taux de réussite est de $score %. Un taux d’au moins $_realExamPassingScore % est requis pour valider l’examen.',
+                                    ].join(' ')
+                                  : passed
+                                      ? remainingQuestionCount > 0
+                                          ? '$remainingQuestionCount question(s) du fichier restent à valider.'
+                                          : 'Toutes les questions du fichier sont validées.'
+                                      : 'Toute la série sera rejouée jusqu’à obtenir 100 %.',
+                          textAlign: TextAlign.center),
                     ],
-                  ],
+                  ),
                 ),
               ),
-            );
-          }),
-          const SizedBox(height: 12),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(context).pop(QuizResultAction.returnToExams),
-            child: Text(
-              historyReplay
-                  ? 'Retour à l’historique'
-                  : realExam
-                      ? 'Terminer'
-                      : 'Retour à mes examens',
-            ),
+              const SizedBox(height: 20),
+              if (historyReplay) ...[
+                FilledButton(
+                  onPressed: () =>
+                      Navigator.of(context).pop(QuizResultAction.retry),
+                  child: const Text('Rejouer'),
+                ),
+                const SizedBox(height: 8),
+              ] else if (!realExam && !passed) ...[
+                FilledButton(
+                  onPressed: () =>
+                      Navigator.of(context).pop(QuizResultAction.retry),
+                  child: Text('Rejouer les ${session.questionCount} questions'),
+                ),
+                const SizedBox(height: 16),
+              ] else if (!realExam) ...[
+                FilledButton(
+                  onPressed: remainingQuestionCount > 0
+                      ? () => onContinue()
+                      : () => Navigator.of(context)
+                          .pop(QuizResultAction.returnToExams),
+                  child: Text(remainingQuestionCount > 0
+                      ? 'Choisir le nombre de questions pour la série suivante'
+                      : 'Terminer l’examen'),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      Navigator.of(context).pop(QuizResultAction.retry),
+                  child: const Text('Rejouer cette série'),
+                ),
+                const SizedBox(height: 8),
+              ],
+              const Text('Correction détaillée',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              const SizedBox(height: 8),
+              ...session.questionOrder.asMap().entries.map((entry) {
+                final qIndex = entry.value;
+                final q = exam.questions[qIndex];
+                final selectedDisplay = session.answers[qIndex.toString()];
+                final selectedOriginal = selectedDisplay == null
+                    ? null
+                    : session.optionOrders[qIndex.toString()]![selectedDisplay];
+                final isCorrect = selectedOriginal == q.correctIndex;
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                                selectedOriginal == null
+                                    ? Icons.help_outline
+                                    : isCorrect
+                                        ? Icons.check_circle
+                                        : Icons.cancel,
+                                color: selectedOriginal == null
+                                    ? Colors.grey
+                                    : isCorrect
+                                        ? Colors.green
+                                        : Colors.red),
+                            const SizedBox(width: 8),
+                            Expanded(
+                                child: Text('Question ${entry.key + 1}',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold))),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(q.question),
+                        const SizedBox(height: 8),
+                        Text(
+                          selectedOriginal == null
+                              ? 'Ta réponse : sans réponse'
+                              : 'Ta réponse : ${q.options[selectedOriginal]}',
+                        ),
+                        Text('Bonne réponse : ${q.options[q.correctIndex]}',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
+                        if (q.explanation.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          const Text('Explication',
+                              style: TextStyle(fontWeight: FontWeight.bold)),
+                          Text(q.explanation),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              }),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: () =>
+                    Navigator.of(context).pop(QuizResultAction.returnToExams),
+                child: Text(
+                  historyReplay
+                      ? 'Retour à l’historique'
+                      : realExam
+                          ? 'Terminer'
+                          : 'Retour à mes examens',
+                ),
+              ),
+            ],
           ),
+          if (!historyReplay)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: _SeriesCelebration(
+                  key: Key('series-celebration'),
+                  greeting: passed ? 'Bravo !' : 'Allez courage !',
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
+}
+
+class _SeriesCelebration extends StatefulWidget {
+  final String greeting;
+
+  const _SeriesCelebration({
+    super.key,
+    required this.greeting,
+  });
+
+  @override
+  State<_SeriesCelebration> createState() => _SeriesCelebrationState();
+}
+
+class _SeriesCelebrationState extends State<_SeriesCelebration>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 4200),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          final screenWidth = constraints.maxWidth;
+          final center = (screenWidth - 120) / 2;
+          return AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final progress = _controller.value;
+              final double left;
+              if (progress < 0.28) {
+                final segment = progress / 0.28;
+                left = -120 + (center + 120) * segment;
+              } else if (progress < 0.72) {
+                left = center;
+              } else {
+                final segment = (progress - 0.72) / 0.28;
+                left = center + (screenWidth + 120 - center) * segment;
+              }
+              final waving = progress >= 0.28 && progress < 0.72;
+              final walking = !waving;
+              return Stack(
+                children: [
+                  if (waving)
+                    Positioned(
+                      left: center - 15,
+                      bottom: 120,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border.all(
+                            color: _salesforceBlue,
+                            width: 1.5,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          child: Text(
+                            widget.greeting,
+                            style: const TextStyle(
+                              color: _salesforceNavy,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    left: left,
+                    bottom: 10 + (walking ? sin(progress * 50) * 2 : 0),
+                    width: 120,
+                    height: 112,
+                    child: Image.asset(
+                      _mascotAsset,
+                      fit: BoxFit.contain,
+                      semanticLabel: 'Mascotte Agentforce',
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
 }
 
 class HistoryPage extends StatefulWidget {
