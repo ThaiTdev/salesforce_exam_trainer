@@ -317,7 +317,7 @@ void main() {
       name: 'Examen de test',
       fileName: 'examen.csv',
       questions: List.generate(
-        4,
+        5,
         (index) => Question(
           question: 'Question ${index + 1}',
           options: const ['Choix A', 'Choix B'],
@@ -361,12 +361,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Série validée !'), findsOneWidget);
 
-    await tester.tap(find.text('Passer à la série suivante (2 questions)'));
+    await tester.tap(
+      find.text('Choisir le nombre de questions pour la série suivante').first,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Choisir le nombre de questions pour la série suivante').last,
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Commencer'));
     await tester.pumpAndSettle();
 
     expect(find.text('Question 3'), findsOneWidget);
-    expect(find.text('Question 1 / 2'), findsOneWidget);
-    expect(session.questionOrder, [2, 3]);
+    expect(find.text('Question 1 / 3'), findsOneWidget);
+    expect(session.questionOrder, [2, 3, 4]);
+    expect(session.questionCount, 3);
     expect(session.batchNumber, 2);
     expect(session.validatedQuestionIndices, {0, 1});
     expect(session.answers, isEmpty);
@@ -376,13 +385,18 @@ void main() {
     await tester.tap(find.text('Question suivante'));
     await tester.pumpAndSettle();
     expect(find.text('Question 4'), findsOneWidget);
-    await tester.tap(find.text('Choix A').last);
+    await tester.tap(find.text('Choix A').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Question suivante'));
+    await tester.pumpAndSettle();
+    expect(find.text('Question 5'), findsOneWidget);
+    await tester.tap(find.text('Choix A').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Terminer le test'));
     await tester.pumpAndSettle();
 
     expect(find.text('Examen entièrement validé !'), findsOneWidget);
-    expect(session.validatedQuestionIndices, {0, 1, 2, 3});
+    expect(session.validatedQuestionIndices, {0, 1, 2, 3, 4});
     expect(find.text('Terminer l’examen'), findsOneWidget);
   });
 
@@ -447,6 +461,10 @@ void main() {
     await chooseTrainingMode(tester);
     expect(find.text('Série réussie !'), findsOneWidget);
     await tester.tap(find.text('Continuer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choisir le nombre de questions pour la série suivante'),
+        findsOneWidget);
+    await tester.tap(find.text('Commencer'));
     await tester.pumpAndSettle();
     expect(find.text('Question 3'), findsOneWidget);
     expect(find.text('Question 1 / 2'), findsOneWidget);
@@ -540,6 +558,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: HistoryPage(
+          exams: const [],
           history: [
             {
               'examName': 'Agentforce Specialist',
@@ -556,6 +575,7 @@ void main() {
             },
           ],
           onHistoryChanged: (_) async {},
+          onReplay: (_, __) async {},
         ),
       ),
     );
@@ -564,6 +584,188 @@ void main() {
       find.text('Agentforce_Specialist_10_questions_series_1'),
       findsOneWidget,
     );
+  });
+
+  testWidgets(
+      'history result offers replay for the full series or one question',
+      (tester) async {
+    final replayCounts = <int>[];
+    final historyResult = {
+      'examName': 'Examen sauvegardé',
+      'seriesName': 'Série sauvegardée',
+      'date': '2025-01-01T10:00:00.000',
+      'correct': 1,
+      'total': 2,
+      'score': 50,
+      'passed': false,
+      'questions': [
+        {
+          'question': 'Première question conservée',
+          'options': ['A', 'B'],
+          'correctIndex': 0,
+          'explanation': '',
+        },
+        {
+          'question': 'Deuxième question conservée',
+          'options': ['A', 'B'],
+          'correctIndex': 1,
+          'explanation': '',
+        },
+      ],
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HistoryPage(
+          exams: const [],
+          history: [historyResult],
+          onHistoryChanged: (_) async {},
+          onReplay: (_, questions) async => replayCounts.add(questions.length),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Série sauvegardée'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rejouer toute la série'), findsOneWidget);
+    expect(find.text('Première question conservée'), findsOneWidget);
+
+    await tester.tap(find.text('Rejouer toute la série'));
+    await tester.pumpAndSettle();
+    expect(replayCounts, [2]);
+
+    await tester.tap(find.byTooltip('Rejouer la question 2'));
+    await tester.pumpAndSettle();
+    expect(replayCounts, [2, 1]);
+  });
+
+  testWidgets('history replay leaves the normal validated-question state alone',
+      (tester) async {
+    final exam = Exam(
+      id: 'replay-exam',
+      name: 'Examen rejoué',
+      fileName: 'examen.csv',
+      questions: const [
+        Question(
+          question: 'Question rejouée',
+          options: ['A', 'B'],
+          correctIndex: 0,
+          explanation: '',
+        ),
+      ],
+    );
+    final session = ExamSession(
+      examId: exam.id,
+      questionCount: 1,
+      questionOrder: [0],
+      optionOrders: {
+        '0': [0, 1],
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt: DateTime(2025),
+    );
+    QuizResultAction? routeResult;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                routeResult =
+                    await Navigator.of(context).push<QuizResultAction>(
+                  MaterialPageRoute(
+                    builder: (_) => QuizPage(
+                      exam: exam,
+                      session: session,
+                      historyReplay: true,
+                      onChanged: (_) async {},
+                      onCompleted: (_, __, ___, ____) async {},
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Ouvrir le rejeu'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Ouvrir le rejeu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ListTile).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Terminer le test'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rejeu réussi !'), findsOneWidget);
+    expect(session.validatedQuestionIndices, isEmpty);
+    await tester.scrollUntilVisible(
+      find.text('Retour à l’historique'),
+      400,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Retour à l’historique'));
+    await tester.pumpAndSettle();
+    expect(routeResult, QuizResultAction.returnToExams);
+    expect(session.validatedQuestionIndices, isEmpty);
+  });
+
+  testWidgets('legacy history replays available exam questions with a notice',
+      (tester) async {
+    final exam = Exam(
+      id: 'legacy-exam',
+      name: 'Examen ancien',
+      fileName: 'examen.csv',
+      questions: List.generate(
+        3,
+        (index) => Question(
+          question: 'Question ancienne ${index + 1}',
+          options: const ['A', 'B'],
+          correctIndex: 0,
+          explanation: '',
+        ),
+      ),
+    );
+    List<Question>? replayedQuestions;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HistoryPage(
+          exams: [exam],
+          history: [
+            {
+              'examId': exam.id,
+              'examName': exam.name,
+              'seriesName': createExamSeriesName(
+                examName: exam.name,
+                questionCount: 1,
+                seriesNumber: 2,
+              ),
+              'date': '2025-01-01T10:00:00.000',
+              'correct': 1,
+              'total': 1,
+              'score': 100,
+              'passed': true,
+            },
+          ],
+          onHistoryChanged: (_) async {},
+          onReplay: (_, questions) async => replayedQuestions = questions,
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Examen_ancien_1_questions_series_2'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Question ancienne 2'), findsOneWidget);
+    expect(
+      find.textContaining(
+          'La liste exacte des questions n’était pas conservée'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Rejouer toute la série'));
+    expect(replayedQuestions?.single.question, 'Question ancienne 2');
   });
 
   testWidgets('deletes one history result or clears the entire history',
@@ -1113,6 +1315,7 @@ void main() {
           score: 89,
           correct: 9,
           remainingQuestionCount: 10,
+          onContinue: () async {},
         ),
       ),
     );
@@ -1126,6 +1329,7 @@ void main() {
           score: 90,
           correct: 9,
           remainingQuestionCount: 10,
+          onContinue: () async {},
         ),
       ),
     );

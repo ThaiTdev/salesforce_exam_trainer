@@ -214,10 +214,11 @@ Conseils :
 - La croix permet de quitter après confirmation et de supprimer la progression sauvegardée.
 - Suppression à tout moment d'un test sauvegardé depuis le menu de son examen, sans supprimer l'examen.
 - Après un échec, la série recommence depuis la première question.
-- Après 100 %, choix entre recommencer la série ou continuer avec les prochaines questions non validées du CSV.
-- À la réouverture d'une série réussie, choix entre la rejouer ou continuer avec la série suivante.
+- Après 100 %, choix entre recommencer la série ou continuer avec les prochaines questions non validées du CSV, avec choix du nombre de questions de la série suivante.
+- À la réouverture d'une série réussie, choix entre la rejouer ou continuer avec une série suivante dont le nombre de questions est configurable.
 - Après la réussite d'une série, possibilité de la rejouer ou de passer à la série suivante.
 - L’historique identifie chaque série avec le nom de l’examen, le nombre de questions et son numéro de série.
+- Depuis l’historique, consultation et rejeu d’une série complète ou d’une question individuelle ; le rejeu conserve la progression habituelle.
 - Correction et explications à la fin.
 - Historique local des résultats, avec suppression individuelle ou complète.
 - Suppression d'un examen.

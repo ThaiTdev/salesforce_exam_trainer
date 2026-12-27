@@ -145,5 +145,31 @@ void main() {
         ),
       );
     });
+
+    test('rejects malformed saved questions in result history', () {
+      final invalidData = Map<String, dynamic>.from(data)
+        ..['history'] = [
+          {
+            'examName': 'Examen de test',
+            'date': '2025-01-01T10:00:00.000',
+            'score': 100,
+            'correct': 1,
+            'total': 1,
+            'passed': true,
+            'questions': [
+              {
+                'question': 'Question ?',
+                'options': ['A', 'B'],
+                'correctIndex': 5,
+              },
+            ],
+          },
+        ];
+
+      expect(
+        () => ExamTrainerBackup.decode(ExamTrainerBackup.encode(invalidData)),
+        throwsA(isA<FormatException>()),
+      );
+    });
   });
 }

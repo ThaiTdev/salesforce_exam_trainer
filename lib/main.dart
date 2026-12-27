@@ -383,6 +383,7 @@ void randomizeSessionOptions(
 bool advanceSessionToNextBatch(
   ExamSession session,
   Exam exam, {
+  int? selectedCount,
   Random? random,
 }) {
   final remainingQuestionIndices = List<int>.generate(
@@ -393,10 +394,12 @@ bool advanceSessionToNextBatch(
       .toList();
   if (remainingQuestionIndices.isEmpty) return false;
 
+  final requestedCount = selectedCount ?? session.questionCount;
+  if (requestedCount <= 0) return false;
   final randomSource = random ?? Random.secure();
   final nextOrder = createQuestionOrderFromAvailable(
     availableQuestionIndices: remainingQuestionIndices,
-    selectedCount: min(session.questionCount, remainingQuestionIndices.length),
+    selectedCount: min(requestedCount, remainingQuestionIndices.length),
     mode: session.orderMode,
     random: randomSource,
   );
@@ -571,7 +574,26 @@ class ExamTrainerBackup {
           result['score'] is! int ||
           result['correct'] is! int ||
           result['total'] is! int ||
-          result['passed'] is! bool) {
+          result['passed'] is! bool ||
+          (result['questions'] != null &&
+              (result['questions'] is! List ||
+                  (result['questions'] as List).any((question) {
+                    if (question is! Map ||
+                        question['question'] is! String ||
+                        question['options'] is! List ||
+                        question['correctIndex'] is! int ||
+                        (question['explanation'] != null &&
+                            question['explanation'] is! String)) {
+                      return true;
+                    }
+                    final options = question['options'] as List;
+                    final correctIndex = question['correctIndex'] as int;
+                    return options.length < 2 ||
+                        options.length > 4 ||
+                        options.any((option) => option is! String) ||
+                        correctIndex < 0 ||
+                        correctIndex >= options.length;
+                  })))) {
         throw const FormatException(
           'L’historique de la sauvegarde est invalide.',
         );
@@ -946,7 +968,21 @@ class _HomePageState extends State<HomePage> {
           );
           if (choice == null || !mounted) return;
           if (choice == CompletedSessionChoice.continueExam) {
-            advanceSessionToNextBatch(restoredSession, exam);
+            final remainingQuestionCount = exam.questions.length -
+                restoredSession.validatedQuestionIndices.length;
+            final selectedCount = await showDialog<int>(
+              context: context,
+              builder: (context) => _QuestionCountDialog(
+                max: remainingQuestionCount,
+                title: 'Choisir le nombre de questions pour la série suivante',
+              ),
+            );
+            if (selectedCount == null || !mounted) return;
+            advanceSessionToNextBatch(
+              restoredSession,
+              exam,
+              selectedCount: selectedCount,
+            );
           } else {
             restoredSession
               ..batchCompleted = false
@@ -1066,6 +1102,9 @@ class _HomePageState extends State<HomePage> {
             'examId': exam.id,
             'examName': exam.name,
             'mode': updated.mode.name,
+            'questions': updated.questionOrder
+                .map((questionIndex) => exam.questions[questionIndex].toJson())
+                .toList(),
             'seriesName': updated.mode == ExamMode.real
                 ? '${exam.name} • Examen blanc'
                 : createExamSeriesName(
@@ -1118,6 +1157,46 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _replayHistoryResult(
+    Map<String, dynamic> result,
+    List<Question> questions,
+  ) async {
+    if (questions.isEmpty) return;
+    final exam = Exam(
+      id: 'history-${DateTime.now().microsecondsSinceEpoch}',
+      name: result['examName'] as String,
+      fileName: '',
+      questions: questions,
+    );
+    final questionOrder =
+        List<int>.generate(questions.length, (index) => index);
+    final session = ExamSession(
+      examId: exam.id,
+      orderMode: QuestionOrderMode.csv,
+      questionCount: questions.length,
+      questionOrder: questionOrder,
+      batchNumber: 1,
+      optionOrders: {
+        for (final questionIndex in questionOrder)
+          questionIndex.toString(): List<int>.generate(
+              questions[questionIndex].options.length, (i) => i),
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt: DateTime.now(),
+    );
+    randomizeSessionOptions(session, exam, random: Random.secure());
+    await Navigator.of(context).push<QuizResultAction>(MaterialPageRoute(
+      builder: (_) => QuizPage(
+        exam: exam,
+        session: session,
+        historyReplay: true,
+        onChanged: (_) async {},
+        onCompleted: (_, __, ___, ____) async {},
+      ),
+    ));
   }
 
   Future<void> _saveHistory(List<dynamic> history) async {
@@ -1206,7 +1285,9 @@ class _HomePageState extends State<HomePage> {
               MaterialPageRoute(
                   builder: (_) => HistoryPage(
                         history: List<dynamic>.from(_data['history'] as List),
+                        exams: _exams,
                         onHistoryChanged: _saveHistory,
+                        onReplay: _replayHistoryResult,
                       )),
             ),
             icon: const Icon(Icons.bar_chart),
@@ -1510,7 +1591,11 @@ class _RealExamSetupDialogState extends State<_RealExamSetupDialog> {
 
 class _QuestionCountDialog extends StatefulWidget {
   final int max;
-  const _QuestionCountDialog({required this.max});
+  final String title;
+  const _QuestionCountDialog({
+    required this.max,
+    this.title = 'Préparer mon examen',
+  });
 
   @override
   State<_QuestionCountDialog> createState() => _QuestionCountDialogState();
@@ -1556,7 +1641,7 @@ class _QuestionCountDialogState extends State<_QuestionCountDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Préparer mon examen'),
+        title: Text(widget.title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1594,6 +1679,7 @@ class _QuestionCountDialogState extends State<_QuestionCountDialog> {
 class QuizPage extends StatefulWidget {
   final Exam exam;
   final ExamSession session;
+  final bool historyReplay;
   final Future<void> Function(ExamSession) onChanged;
   final Future<void> Function(ExamSession, int, int, int) onCompleted;
 
@@ -1601,6 +1687,7 @@ class QuizPage extends StatefulWidget {
     super.key,
     required this.exam,
     required this.session,
+    this.historyReplay = false,
     required this.onChanged,
     required this.onCompleted,
   });
@@ -1613,6 +1700,7 @@ class _QuizPageState extends State<QuizPage> {
   late ExamSession session;
   bool _saving = false;
   bool _finishing = false;
+  int? _nextBatchQuestionCount;
   Timer? _countdownTimer;
   late final DateTime? _deadline;
 
@@ -1682,18 +1770,27 @@ class _QuizPageState extends State<QuizPage> {
     final shouldDiscard = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Quitter l’examen ?'),
-        content: const Text(
-          'La progression et les réponses du mode choisi seront supprimées. Tu repartiras de zéro dans ce mode la prochaine fois.',
+        title: Text(
+            widget.historyReplay ? 'Quitter le rejeu ?' : 'Quitter l’examen ?'),
+        content: Text(
+          widget.historyReplay
+              ? 'Le rejeu sera fermé sans modifier l’examen ni sa progression.'
+              : 'La progression et les réponses du mode choisi seront supprimées. Tu repartiras de zéro dans ce mode la prochaine fois.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Continuer le test'),
+            child: Text(widget.historyReplay
+                ? 'Continuer le rejeu'
+                : 'Continuer le test'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Quitter et supprimer la progression'),
+            child: Text(
+              widget.historyReplay
+                  ? 'Quitter le rejeu'
+                  : 'Quitter et supprimer la progression',
+            ),
           ),
         ],
       ),
@@ -1749,12 +1846,15 @@ class _QuizPageState extends State<QuizPage> {
     }
     final total = session.questionCount;
     final score = ((correct / total) * 100).round();
-    if (session.mode == ExamMode.training && score == 100) {
+    if (!widget.historyReplay &&
+        session.mode == ExamMode.training &&
+        score == 100) {
       session.validatedQuestionIndices.addAll(session.questionOrder);
     }
     session.batchCompleted = true;
     await widget.onCompleted(session, score, correct, total);
     if (!mounted) return;
+    _nextBatchQuestionCount = null;
     final action =
         await Navigator.of(context).push<QuizResultAction>(MaterialPageRoute(
       builder: (_) => ResultPage(
@@ -1765,6 +1865,8 @@ class _QuizPageState extends State<QuizPage> {
         remainingQuestionCount: widget.exam.questions.length -
             session.validatedQuestionIndices.length,
         timeExpired: timeExpired,
+        historyReplay: widget.historyReplay,
+        onContinue: _chooseNextBatchQuestionCount,
       ),
     ));
     if (!mounted) return;
@@ -1773,6 +1875,19 @@ class _QuizPageState extends State<QuizPage> {
       return;
     }
     _finishing = false;
+    if (widget.historyReplay) {
+      if (action == QuizResultAction.retry) {
+        session
+          ..answers.clear()
+          ..currentPosition = 0
+          ..batchCompleted = false;
+        randomizeSessionOptions(session, widget.exam, random: Random.secure());
+        await _save();
+      } else if (action == QuizResultAction.returnToExams) {
+        Navigator.of(context).pop(QuizResultAction.returnToExams);
+      }
+      return;
+    }
     if (action == QuizResultAction.retry) {
       session.answers.clear();
       session.currentPosition = 0;
@@ -1784,7 +1899,15 @@ class _QuizPageState extends State<QuizPage> {
       );
       await _save();
     } else if (action == QuizResultAction.continueExam) {
-      if (!advanceSessionToNextBatch(session, widget.exam)) return;
+      final selectedCount = _nextBatchQuestionCount;
+      if (selectedCount == null ||
+          !advanceSessionToNextBatch(
+            session,
+            widget.exam,
+            selectedCount: selectedCount,
+          )) {
+        return;
+      }
       await _save();
     } else if (action == QuizResultAction.returnToExams) {
       if (score < 100) {
@@ -1882,6 +2005,22 @@ class _QuizPageState extends State<QuizPage> {
     await _save();
   }
 
+  Future<void> _chooseNextBatchQuestionCount() async {
+    final remainingQuestionCount =
+        widget.exam.questions.length - session.validatedQuestionIndices.length;
+    if (remainingQuestionCount <= 0) return;
+    final selectedCount = await showDialog<int>(
+      context: context,
+      builder: (context) => _QuestionCountDialog(
+        max: remainingQuestionCount,
+        title: 'Choisir le nombre de questions pour la série suivante',
+      ),
+    );
+    if (selectedCount == null || !mounted) return;
+    _nextBatchQuestionCount = selectedCount;
+    Navigator.of(context).pop(QuizResultAction.continueExam);
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = session.answers[_questionIndex.toString()];
@@ -1906,11 +2045,13 @@ class _QuizPageState extends State<QuizPage> {
               overflow: TextOverflow.ellipsis,
             ),
             Text(
-              realExam
-                  ? 'Examen blanc chronométré'
-                  : session.orderMode == QuestionOrderMode.csv
-                      ? 'Ordre du fichier CSV'
-                      : 'Ordre aléatoire',
+              widget.historyReplay
+                  ? 'Rejeu depuis l’historique'
+                  : realExam
+                      ? 'Examen blanc chronométré'
+                      : session.orderMode == QuestionOrderMode.csv
+                          ? 'Ordre du fichier CSV'
+                          : 'Ordre aléatoire',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall,
@@ -1924,7 +2065,9 @@ class _QuizPageState extends State<QuizPage> {
             icon: const Icon(Icons.close),
           ),
           IconButton(
-            tooltip: 'Enregistrer et quitter',
+            tooltip: widget.historyReplay
+                ? 'Quitter le rejeu'
+                : 'Enregistrer et quitter',
             onPressed: () async {
               await _save();
               if (mounted) Navigator.pop(context);
@@ -2079,10 +2222,13 @@ class _QuizPageState extends State<QuizPage> {
               child: Center(child: Text('Sauvegarde…')),
             ),
           const SizedBox(height: 10),
-          const Text(
-              'Ta progression est enregistrée automatiquement sur cet appareil.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12)),
+          Text(
+            widget.historyReplay
+                ? 'Rejeu indépendant : ta progression habituelle est conservée.'
+                : 'Ta progression est enregistrée automatiquement sur cet appareil.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12),
+          ),
         ],
       ),
     );
@@ -2096,6 +2242,8 @@ class ResultPage extends StatelessWidget {
   final int correct;
   final int remainingQuestionCount;
   final bool timeExpired;
+  final bool historyReplay;
+  final Future<void> Function() onContinue;
 
   const ResultPage({
     super.key,
@@ -2104,7 +2252,9 @@ class ResultPage extends StatelessWidget {
     required this.score,
     required this.correct,
     required this.remainingQuestionCount,
+    required this.onContinue,
     this.timeExpired = false,
+    this.historyReplay = false,
   });
 
   @override
@@ -2114,20 +2264,23 @@ class ResultPage extends StatelessWidget {
     final unansweredCount = session.questionOrder
         .where((index) => !session.answers.containsKey(index.toString()))
         .length;
-    final nextBatchCount = min(session.questionCount, remainingQuestionCount);
-    final title = realExam
-        ? timeExpired
-            ? passed
-                ? 'Temps écoulé — examen validé !'
-                : 'Temps écoulé — examen non validé'
+    final title = historyReplay
+        ? passed
+            ? 'Rejeu réussi !'
+            : 'Rejeu terminé'
+        : realExam
+            ? timeExpired
+                ? passed
+                    ? 'Temps écoulé — examen validé !'
+                    : 'Temps écoulé — examen non validé'
+                : passed
+                    ? 'Examen blanc validé !'
+                    : 'Examen blanc non validé'
             : passed
-                ? 'Examen blanc validé !'
-                : 'Examen blanc non validé'
-        : passed
-            ? remainingQuestionCount > 0
-                ? 'Série validée !'
-                : 'Examen entièrement validé !'
-            : 'Série non validée';
+                ? remainingQuestionCount > 0
+                    ? 'Série validée !'
+                    : 'Examen entièrement validé !'
+                : 'Série non validée';
     return Scaffold(
       appBar: AppBar(title: const Text('Résultat du test')),
       body: ListView(
@@ -2158,25 +2311,34 @@ class ResultPage extends StatelessWidget {
                       '$correct bonne(s) réponse(s) sur ${session.questionCount}'),
                   const SizedBox(height: 10),
                   Text(
-                      realExam
-                          ? [
-                              if (timeExpired) 'Temps écoulé.',
-                              if (unansweredCount > 0)
-                                'Tu n’as pas répondu à toutes les questions.',
-                              'Ton taux de réussite est de $score %. Un taux d’au moins $_realExamPassingScore % est requis pour valider l’examen.',
-                            ].join(' ')
-                          : passed
-                              ? remainingQuestionCount > 0
-                                  ? '$remainingQuestionCount question(s) du fichier restent à valider.'
-                                  : 'Toutes les questions du fichier sont validées.'
-                              : 'Toute la série sera rejouée jusqu’à obtenir 100 %.',
+                      historyReplay
+                          ? 'Ce rejeu n’a pas modifié ta progression.'
+                          : realExam
+                              ? [
+                                  if (timeExpired) 'Temps écoulé.',
+                                  if (unansweredCount > 0)
+                                    'Tu n’as pas répondu à toutes les questions.',
+                                  'Ton taux de réussite est de $score %. Un taux d’au moins $_realExamPassingScore % est requis pour valider l’examen.',
+                                ].join(' ')
+                              : passed
+                                  ? remainingQuestionCount > 0
+                                      ? '$remainingQuestionCount question(s) du fichier restent à valider.'
+                                      : 'Toutes les questions du fichier sont validées.'
+                                  : 'Toute la série sera rejouée jusqu’à obtenir 100 %.',
                       textAlign: TextAlign.center),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 20),
-          if (!realExam && !passed) ...[
+          if (historyReplay) ...[
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(context).pop(QuizResultAction.retry),
+              child: const Text('Rejouer'),
+            ),
+            const SizedBox(height: 8),
+          ] else if (!realExam && !passed) ...[
             FilledButton(
               onPressed: () =>
                   Navigator.of(context).pop(QuizResultAction.retry),
@@ -2186,12 +2348,11 @@ class ResultPage extends StatelessWidget {
           ] else if (!realExam) ...[
             FilledButton(
               onPressed: remainingQuestionCount > 0
-                  ? () =>
-                      Navigator.of(context).pop(QuizResultAction.continueExam)
+                  ? () => onContinue()
                   : () =>
                       Navigator.of(context).pop(QuizResultAction.returnToExams),
               child: Text(remainingQuestionCount > 0
-                  ? 'Passer à la série suivante ($nextBatchCount questions)'
+                  ? 'Choisir le nombre de questions pour la série suivante'
                   : 'Terminer l’examen'),
             ),
             TextButton(
@@ -2263,7 +2424,13 @@ class ResultPage extends StatelessWidget {
           TextButton(
             onPressed: () =>
                 Navigator.of(context).pop(QuizResultAction.returnToExams),
-            child: Text(realExam ? 'Terminer' : 'Retour à mes examens'),
+            child: Text(
+              historyReplay
+                  ? 'Retour à l’historique'
+                  : realExam
+                      ? 'Terminer'
+                      : 'Retour à mes examens',
+            ),
           ),
         ],
       ),
@@ -2273,12 +2440,19 @@ class ResultPage extends StatelessWidget {
 
 class HistoryPage extends StatefulWidget {
   final List<dynamic> history;
+  final List<Exam> exams;
   final Future<void> Function(List<dynamic> history) onHistoryChanged;
+  final Future<void> Function(
+    Map<String, dynamic> result,
+    List<Question> questions,
+  ) onReplay;
 
   const HistoryPage({
     super.key,
     required this.history,
+    required this.exams,
     required this.onHistoryChanged,
+    required this.onReplay,
   });
 
   @override
@@ -2359,6 +2533,37 @@ class _HistoryPageState extends State<HistoryPage> {
     }
   }
 
+  List<Question> _questionsForResult(Map<String, dynamic> result) {
+    final snapshots = result['questions'];
+    if (snapshots is List && snapshots.isNotEmpty) {
+      return snapshots
+          .map((question) =>
+              Question.fromJson(Map<String, dynamic>.from(question as Map)))
+          .toList();
+    }
+    final examId = result['examId'];
+    if (examId is! String) return [];
+    Exam? exam;
+    for (final candidate in widget.exams) {
+      if (candidate.id == examId) {
+        exam = candidate;
+        break;
+      }
+    }
+    final total = result['total'];
+    if (exam == null || total is! int || total <= 0) return [];
+
+    final name = result['seriesName'] as String? ?? '';
+    final seriesNumber = int.tryParse(
+        RegExp(r'_series_(\d+)$').firstMatch(name)?.group(1) ?? '');
+    final proposedStart = seriesNumber == null || seriesNumber < 1
+        ? 0
+        : (seriesNumber - 1) * total;
+    final start =
+        proposedStart + total <= exam.questions.length ? proposedStart : 0;
+    return exam.questions.skip(start).take(total).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final sorted = _history.reversed.toList();
@@ -2381,6 +2586,7 @@ class _HistoryPageState extends State<HistoryPage> {
               itemCount: sorted.length,
               itemBuilder: (context, index) {
                 final item = Map<String, dynamic>.from(sorted[index] as Map);
+                final questions = _questionsForResult(item);
                 final passed = item['passed'] == true;
                 final date = DateTime.parse(item['date'] as String).toLocal();
                 return Card(
@@ -2393,6 +2599,17 @@ class _HistoryPageState extends State<HistoryPage> {
                     title: Text(
                       item['seriesName'] as String? ??
                           item['examName'] as String,
+                    ),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => HistoryResultPage(
+                          result: item,
+                          questions: questions,
+                          questionsAreExact: item['questions'] is List &&
+                              (item['questions'] as List).isNotEmpty,
+                          onReplay: widget.onReplay,
+                        ),
+                      ),
                     ),
                     subtitle: Text(
                         '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year} • ${item['correct']}/${item['total']} bonnes réponses${item['mode'] == 'real' ? ' • Examen blanc' : ''}'),
@@ -2415,6 +2632,97 @@ class _HistoryPageState extends State<HistoryPage> {
                 );
               },
             ),
+    );
+  }
+}
+
+class HistoryResultPage extends StatelessWidget {
+  final Map<String, dynamic> result;
+  final List<Question> questions;
+  final bool questionsAreExact;
+  final Future<void> Function(
+    Map<String, dynamic> result,
+    List<Question> questions,
+  ) onReplay;
+
+  const HistoryResultPage({
+    super.key,
+    required this.result,
+    required this.questions,
+    required this.questionsAreExact,
+    required this.onReplay,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final seriesName =
+        result['seriesName'] as String? ?? result['examName'] as String;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Détail du résultat')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            seriesName,
+            style: Theme.of(context)
+                .textTheme
+                .titleLarge
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 6),
+          Text('${result['correct']}/${result['total']} bonnes réponses • '
+              '${result['score']} %'),
+          const SizedBox(height: 16),
+          if (questions.isNotEmpty && !questionsAreExact) ...[
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'La liste exacte des questions n’était pas conservée pour ce '
+                  'résultat. Les questions affichées viennent de l’examen '
+                  'actuellement disponible.',
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (questions.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Les questions de ce résultat ne sont pas disponibles. '
+                  'Les nouveaux résultats pourront être rejoués depuis cette page.',
+                ),
+              ),
+            )
+          else ...[
+            FilledButton.icon(
+              onPressed: () => onReplay(result, questions),
+              icon: const Icon(Icons.replay),
+              label: const Text('Rejouer toute la série'),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Ou rejouer une question',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+            ),
+            const SizedBox(height: 8),
+            ...questions.asMap().entries.map((entry) => Card(
+                  child: ListTile(
+                    title: Text('Question ${entry.key + 1}'),
+                    subtitle: Text(entry.value.question),
+                    trailing: IconButton(
+                      tooltip: 'Rejouer la question ${entry.key + 1}',
+                      onPressed: () => onReplay(result, [entry.value]),
+                      icon: const Icon(Icons.replay),
+                    ),
+                    onTap: () => onReplay(result, [entry.value]),
+                  ),
+                )),
+          ],
+        ],
+      ),
     );
   }
 }
