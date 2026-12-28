@@ -181,15 +181,17 @@ Les colonnes obligatoires sont :
 - `Réponse A`
 - `Réponse B`
 - `Réponse C`
-- `Bonne réponse` (valeur A, B, C ou D si la réponse D est renseignée)
+- `Bonne réponse` (valeur unique comme `C`, ou plusieurs valeurs comme `A, C, E`)
 
-Les colonnes `Réponse D` et `Explication` sont facultatives. Chaque question doit avoir au moins deux réponses, dans l'ordre A, B, C, D. Une éventuelle colonne `Domaine` est ignorée ; elle n'est plus nécessaire.
+Les colonnes `Réponse D` à `Réponse H` et `Explication` sont facultatives. Chaque question peut avoir jusqu'à huit réponses, dans l'ordre A, B, C, D, E, F, G, H. Une éventuelle colonne `Domaine` est ignorée ; elle n'est plus nécessaire.
+
+Le nombre de réponses sélectionnables est déterminé par les lettres de la colonne `Bonne réponse` : aucune virgule (par exemple `C`) donne un choix unique ; deux virgules (`A, C, E`) donnent trois choix. Dans un CSV séparé par des virgules, entourer cette cellule de guillemets, sinon le CSV la découpera en plusieurs colonnes. L'application affiche des cases à cocher pour plusieurs bonnes réponses et conserve le choix unique pour une seule.
 
 Exemple :
 
 ```csv
-Question,Reponse A,Reponse B,Reponse C,Reponse D,Bonne reponse,Explication
-"Que permet Agentforce ?","Choix A","Choix B","Choix C","Choix D","B","Explication de la bonne réponse."
+Question,Reponse A,Reponse B,Reponse C,Reponse D,Reponse E,Reponse F,Reponse G,Reponse H,Bonne reponse,Explication
+"Quels choix sont corrects ?","Choix A","Choix B","Choix C","Choix D","Choix E","Choix F","Choix G","Choix H","B, D, F, H","Les réponses B, D, F et H sont correctes."
 ```
 
 Conseils :

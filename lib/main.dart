@@ -210,28 +210,51 @@ class Question {
   final String question;
   final List<String> options;
   final int correctIndex;
+  final List<int>? correctIndices;
   final String explanation;
 
   const Question({
     required this.question,
     required this.options,
     required this.correctIndex,
+    this.correctIndices,
     required this.explanation,
   });
+
+  List<int> get correctAnswers {
+    final indices = correctIndices;
+    if (indices == null || indices.isEmpty) return [correctIndex];
+    return indices;
+  }
+
+  bool get allowsMultipleAnswers => correctAnswers.length > 1;
 
   Map<String, dynamic> toJson() => {
         'question': question,
         'options': options,
         'correctIndex': correctIndex,
+        'correctIndices': correctAnswers,
         'explanation': explanation,
       };
 
-  factory Question.fromJson(Map<String, dynamic> json) => Question(
-        question: json['question'] as String,
-        options: List<String>.from(json['options'] as List),
-        correctIndex: json['correctIndex'] as int,
-        explanation: (json['explanation'] ?? '') as String,
-      );
+  factory Question.fromJson(Map<String, dynamic> json) {
+    final legacyCorrectIndex = json['correctIndex'] as int;
+    final rawCorrectIndices = json['correctIndices'];
+    final correctIndices = rawCorrectIndices is List
+        ? rawCorrectIndices
+            .whereType<int>()
+            .where((index) => index >= 0)
+            .toSet()
+            .toList()
+        : <int>[];
+    return Question(
+      question: json['question'] as String,
+      options: List<String>.from(json['options'] as List),
+      correctIndex: legacyCorrectIndex,
+      correctIndices: correctIndices.isEmpty ? null : correctIndices,
+      explanation: (json['explanation'] ?? '') as String,
+    );
+  }
 }
 
 class Exam {
@@ -274,7 +297,7 @@ class ExamSession {
   int batchNumber;
   bool batchCompleted;
   final Map<String, List<int>> optionOrders;
-  final Map<String, int> answers;
+  final Map<String, dynamic> answers;
   final Set<int> validatedQuestionIndices;
   int currentPosition;
   final DateTime startedAt;
@@ -331,7 +354,16 @@ class ExamSession {
               MapEntry(key.toString(), List<int>.from(value as List)),
         ),
         answers: (json['answers'] as Map).map(
-          (key, value) => MapEntry(key.toString(), value as int),
+          (key, value) {
+            if (value is int) return MapEntry(key.toString(), value);
+            if (value is List) {
+              return MapEntry(
+                key.toString(),
+                value.whereType<int>().toSet().toList(),
+              );
+            }
+            return MapEntry(key.toString(), value);
+          },
         ),
         validatedQuestionIndices: Set<int>.from(
           json['validatedQuestionIndices'] as List? ?? const [],
@@ -341,13 +373,39 @@ class ExamSession {
       );
 }
 
+Set<int> selectedDisplayedIndices(dynamic answer) {
+  if (answer is int) return {answer};
+  if (answer is List) return answer.whereType<int>().toSet();
+  return <int>{};
+}
+
+Set<int> selectedOriginalIndices(
+  ExamSession session,
+  int questionIndex,
+  dynamic answer,
+) {
+  final order = session.optionOrders[questionIndex.toString()];
+  if (order == null) return <int>{};
+  return selectedDisplayedIndices(answer)
+      .where((displayedIndex) =>
+          displayedIndex >= 0 && displayedIndex < order.length)
+      .map((displayedIndex) => order[displayedIndex])
+      .toSet();
+}
+
 void normalizeSessionOptionsToCsvOrder(ExamSession session, Exam exam) {
   for (final questionIndex in session.questionOrder) {
     final questionKey = questionIndex.toString();
     final previousOrder = session.optionOrders[questionKey]!;
-    final selectedDisplayIndex = session.answers[questionKey];
-    if (selectedDisplayIndex != null) {
-      session.answers[questionKey] = previousOrder[selectedDisplayIndex];
+    final selected = session.answers[questionKey];
+    if (selected is int) {
+      session.answers[questionKey] = previousOrder[selected];
+    } else if (selected is List) {
+      session.answers[questionKey] = selected
+          .whereType<int>()
+          .map((displayedIndex) => previousOrder[displayedIndex])
+          .toSet()
+          .toList();
     }
     session.optionOrders[questionKey] = List<int>.generate(
       exam.questions[questionIndex].options.length,
@@ -365,18 +423,27 @@ void randomizeSessionOptions(
   for (final questionIndex in session.questionOrder) {
     final questionKey = questionIndex.toString();
     final currentOrder = session.optionOrders[questionKey]!;
-    final selectedDisplayIndex = session.answers[questionKey];
-    final selectedOriginalIndex = selectedDisplayIndex == null
-        ? null
-        : currentOrder[selectedDisplayIndex];
+    final selected = session.answers[questionKey];
+    final selectedOriginalIndices = selected is int
+        ? <int>{currentOrder[selected]}
+        : selected is List
+            ? selected
+                .whereType<int>()
+                .map((displayedIndex) => currentOrder[displayedIndex])
+                .toSet()
+            : <int>{};
     final order = createOptionOrder(
       optionCount: exam.questions[questionIndex].options.length,
       previousOrder: previousOrders[questionKey] ?? currentOrder,
       random: random,
     );
     session.optionOrders[questionKey] = order;
-    if (selectedOriginalIndex != null) {
-      session.answers[questionKey] = order.indexOf(selectedOriginalIndex);
+    if (selectedOriginalIndices.isNotEmpty) {
+      final selectedDisplayedIndices =
+          selectedOriginalIndices.map(order.indexOf).toSet().toList();
+      session.answers[questionKey] = selected is int
+          ? selectedDisplayedIndices.single
+          : selectedDisplayedIndices;
     }
   }
 }
@@ -498,9 +565,9 @@ class ExamTrainerBackup {
       if (exam.questions.any(
         (question) =>
             question.options.length < 2 ||
-            question.options.length > 4 ||
-            question.correctIndex < 0 ||
-            question.correctIndex >= question.options.length,
+            question.options.length > 8 ||
+            question.correctAnswers
+                .any((index) => index < 0 || index >= question.options.length),
       )) {
         throw const FormatException(
           'Une question de la sauvegarde est invalide.',
@@ -541,7 +608,17 @@ class ExamTrainerBackup {
               return true;
             }
             final optionCount = exam.questions[questionIndex].options.length;
-            return answer.value < 0 || answer.value >= optionCount;
+            if (answer.value is int) {
+              final value = answer.value as int;
+              return value < 0 || value >= optionCount;
+            }
+            if (answer.value is List) {
+              final values = answer.value as List;
+              return values.isEmpty ||
+                  values.whereType<int>().length != values.length ||
+                  values.any((value) => value < 0 || value >= optionCount);
+            }
+            return true;
           })) {
         throw const FormatException(
           'Une progression de la sauvegarde est invalide.',
@@ -590,7 +667,7 @@ class ExamTrainerBackup {
                     final options = question['options'] as List;
                     final correctIndex = question['correctIndex'] as int;
                     return options.length < 2 ||
-                        options.length > 4 ||
+                        options.length > 8 ||
                         options.any((option) => option is! String) ||
                         correctIndex < 0 ||
                         correctIndex >= options.length;
@@ -644,12 +721,16 @@ class CsvExamParser {
     final bCol = findHeader(['reponseb', 'answerb']);
     final cCol = findHeader(['reponsec', 'answerc']);
     final dCol = findHeader(['reponsed', 'answerd']);
+    final eCol = findHeader(['reponsee', 'answere']);
+    final fCol = findHeader(['reponsef', 'answerf']);
+    final gCol = findHeader(['reponseg', 'answerg']);
+    final hCol = findHeader(['reponseh', 'answerh']);
     final correctCol =
         findHeader(['bonnereponse', 'correctanswer', 'reponsecorrecte']);
     final explanationCol = findHeader(['explication', 'explanation']);
     if ([qCol, aCol, bCol, cCol, correctCol].any((i) => i < 0)) {
       throw const FormatException(
-        'Colonnes obligatoires : Question, Réponse A, Réponse B, Réponse C et Bonne réponse. Réponse D et Explication sont facultatives.',
+        'Colonnes obligatoires : Question, Réponse A, Réponse B, Réponse C et Bonne réponse. Réponse D à Réponse H et Explication sont facultatives.',
       );
     }
 
@@ -666,12 +747,16 @@ class CsvExamParser {
         cell(bCol),
         cell(cCol),
         if (dCol >= 0) cell(dCol),
+        if (eCol >= 0) cell(eCol),
+        if (fCol >= 0) cell(fCol),
+        if (gCol >= 0) cell(gCol),
+        if (hCol >= 0) cell(hCol),
       ];
       final firstEmptyOption = options.indexWhere((option) => option.isEmpty);
       if (firstEmptyOption >= 0 &&
           options.skip(firstEmptyOption).any((option) => option.isNotEmpty)) {
         throw FormatException(
-          'Les réponses doivent être renseignées dans l’ordre A, B, C, D à la ligne ${rowIndex + 1}.',
+          'Les réponses doivent être renseignées dans l’ordre A, B, C, D, E, F, G, H à la ligne ${rowIndex + 1}.',
         );
       }
       if (firstEmptyOption >= 0) {
@@ -684,23 +769,30 @@ class CsvExamParser {
       }
 
       final correct = cell(correctCol).trim().toUpperCase();
-      final correctIndex = switch (correct) {
-        'A' => 0,
-        'B' => 1,
-        'C' => 2,
-        'D' => 3,
-        _ => -1,
-      };
-      if (correctIndex < 0 || correctIndex >= options.length) {
+      final correctLetters = correct.split(',').map((letter) => letter.trim());
+      final correctTokens = correctLetters.toList();
+      final validCorrectTokens = correctTokens.isNotEmpty &&
+          correctTokens.every((letter) => RegExp(r'^[A-H]$').hasMatch(letter));
+      final correctIndices = <int>[];
+      if (validCorrectTokens) {
+        correctIndices.addAll(
+          correctTokens.map((letter) => letter.codeUnitAt(0) - 65).toSet(),
+        );
+        correctIndices.sort();
+      }
+      if (correctIndices.isEmpty ||
+          correctIndices.length != correctTokens.length ||
+          correctIndices.any((index) => index >= options.length)) {
         throw FormatException(
-          'Bonne réponse invalide à la ligne ${rowIndex + 1} : elle doit correspondre à une réponse renseignée (A à ${String.fromCharCode(64 + options.length)}).',
+          'Bonne réponse invalide à la ligne ${rowIndex + 1} : elle doit correspondre à une ou plusieurs réponses renseignées (A à ${String.fromCharCode(64 + options.length)}).',
         );
       }
 
       result.add(Question(
         question: question,
         options: options,
-        correctIndex: correctIndex,
+        correctIndex: correctIndices.first,
+        correctIndices: correctIndices.length == 1 ? null : correctIndices,
         explanation: explanationCol >= 0 ? cell(explanationCol) : '',
       ));
     }
@@ -930,9 +1022,14 @@ class _HomePageState extends State<HomePage> {
             currentBatchHasAnswers &&
             restoredSession.questionOrder.every((questionIndex) {
               final questionKey = questionIndex.toString();
-              final selectedIndex = restoredSession.answers[questionKey]!;
-              return exam.questions[questionIndex].correctIndex ==
-                  restoredSession.optionOrders[questionKey]![selectedIndex];
+              final selected = selectedOriginalIndices(
+                restoredSession,
+                questionIndex,
+                restoredSession.answers[questionKey],
+              );
+              final correct = exam.questions[questionIndex].correctAnswers;
+              return selected.length == correct.length &&
+                  selected.containsAll(correct);
             });
         if (restoredSession.batchCompleted &&
             currentBatchPassed &&
@@ -1951,7 +2048,23 @@ class _QuizPageState extends State<QuizPage> {
   }
 
   Future<void> _select(int displayedIndex) async {
-    session.answers[_questionIndex.toString()] = displayedIndex;
+    final question = widget.exam.questions[_questionIndex];
+    final key = _questionIndex.toString();
+    if (question.correctAnswers.length > 1) {
+      final selected = selectedDisplayedIndices(session.answers[key]);
+      if (selected.contains(displayedIndex)) {
+        selected.remove(displayedIndex);
+      } else {
+        selected.add(displayedIndex);
+      }
+      if (selected.isEmpty) {
+        session.answers.remove(key);
+      } else {
+        session.answers[key] = selected.toList()..sort();
+      }
+    } else {
+      session.answers[key] = displayedIndex;
+    }
     await _save();
   }
 
@@ -2026,10 +2139,11 @@ class _QuizPageState extends State<QuizPage> {
     var correct = 0;
     for (final entry in session.answers.entries) {
       final originalQuestionIndex = int.parse(entry.key);
-      final displayedChoice = entry.value;
-      final originalChoice = session.optionOrders[entry.key]![displayedChoice];
-      if (widget.exam.questions[originalQuestionIndex].correctIndex ==
-          originalChoice) {
+      final question = widget.exam.questions[originalQuestionIndex];
+      final selected =
+          selectedOriginalIndices(session, originalQuestionIndex, entry.value);
+      if (selected.length == question.correctAnswers.length &&
+          selected.containsAll(question.correctAnswers)) {
         correct++;
       }
     }
@@ -2212,7 +2326,9 @@ class _QuizPageState extends State<QuizPage> {
 
   @override
   Widget build(BuildContext context) {
-    final selected = session.answers[_questionIndex.toString()];
+    final answer = session.answers[_questionIndex.toString()];
+    final selectedDisplayed = selectedDisplayedIndices(answer);
+    final multipleAnswers = _question.correctAnswers.length > 1;
     final progress = (session.currentPosition + 1) / session.questionCount;
     final realExam = session.mode == ExamMode.real;
     final answeredCount = session.questionOrder
@@ -2374,21 +2490,39 @@ class _QuizPageState extends State<QuizPage> {
                   .titleLarge
                   ?.copyWith(fontWeight: FontWeight.bold)),
           const SizedBox(height: 18),
+          if (multipleAnswers) ...[
+            const Text(
+              'Sélectionne toutes les bonnes réponses.',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+          ],
           ...List.generate(_question.options.length, (displayedIndex) {
             final originalIndex = _optionOrder[displayedIndex];
-            final letter = String.fromCharCode(65 + displayedIndex);
+            final letter = String.fromCharCode(65 + originalIndex);
+            final isSelected = selectedDisplayed.contains(displayedIndex);
             return Card(
-              color: selected == displayedIndex
+              color: isSelected
                   ? Theme.of(context).colorScheme.primaryContainer
                   : null,
-              child: ListTile(
-                leading: CircleAvatar(radius: 16, child: Text(letter)),
-                title: Text(_question.options[originalIndex]),
-                trailing: selected == displayedIndex
-                    ? const Icon(Icons.check_circle)
-                    : null,
-                onTap: () => _select(displayedIndex),
-              ),
+              child: multipleAnswers
+                  ? CheckboxListTile(
+                      value: isSelected,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      secondary: CircleAvatar(
+                        radius: 16,
+                        child: Text(letter),
+                      ),
+                      title: Text(_question.options[originalIndex]),
+                      onChanged: (_) => _select(displayedIndex),
+                    )
+                  : ListTile(
+                      leading: CircleAvatar(radius: 16, child: Text(letter)),
+                      title: Text(_question.options[originalIndex]),
+                      trailing:
+                          isSelected ? const Icon(Icons.check_circle) : null,
+                      onTap: () => _select(displayedIndex),
+                    ),
             );
           }),
           const SizedBox(height: 18),
@@ -2432,10 +2566,12 @@ class _QuizPageState extends State<QuizPage> {
             ),
           ] else
             FilledButton(
-              onPressed: selected == null || _saving ? null : _next,
-              child: Text(session.currentPosition == session.questionCount - 1
-                  ? 'Terminer le test'
-                  : 'Question suivante'),
+              onPressed: selectedDisplayed.isEmpty || _saving ? null : _next,
+              child: Text(multipleAnswers
+                  ? 'Valider les réponses'
+                  : session.currentPosition == session.questionCount - 1
+                      ? 'Terminer le test'
+                      : 'Question suivante'),
             ),
           if (_saving)
             const Padding(
@@ -2649,11 +2785,21 @@ class ResultPage extends StatelessWidget {
               ...session.questionOrder.asMap().entries.map((entry) {
                 final qIndex = entry.value;
                 final q = exam.questions[qIndex];
-                final selectedDisplay = session.answers[qIndex.toString()];
-                final selectedOriginal = selectedDisplay == null
-                    ? null
-                    : session.optionOrders[qIndex.toString()]![selectedDisplay];
-                final isCorrect = selectedOriginal == q.correctIndex;
+                final answer = session.answers[qIndex.toString()];
+                final selectedOriginal =
+                    selectedOriginalIndices(session, qIndex, answer);
+                final isCorrect =
+                    selectedOriginal.length == q.correctAnswers.length &&
+                        selectedOriginal.containsAll(q.correctAnswers);
+                final selectedIndices = selectedOriginal.toList()..sort();
+                final selectedText = selectedIndices.isEmpty
+                    ? 'sans réponse'
+                    : selectedIndices
+                        .map((index) => q.options[index])
+                        .join(', ');
+                final correctText = q.correctAnswers.toList()..sort();
+                final correctAnswerText =
+                    correctText.map((index) => q.options[index]).join(', ');
                 return Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
@@ -2663,12 +2809,12 @@ class ResultPage extends StatelessWidget {
                         Row(
                           children: [
                             Icon(
-                                selectedOriginal == null
+                                selectedOriginal.isEmpty
                                     ? Icons.help_outline
                                     : isCorrect
                                         ? Icons.check_circle
                                         : Icons.cancel,
-                                color: selectedOriginal == null
+                                color: selectedOriginal.isEmpty
                                     ? Colors.grey
                                     : isCorrect
                                         ? Colors.green
@@ -2684,11 +2830,9 @@ class ResultPage extends StatelessWidget {
                         Text(q.question),
                         const SizedBox(height: 8),
                         Text(
-                          selectedOriginal == null
-                              ? 'Ta réponse : sans réponse'
-                              : 'Ta réponse : ${q.options[selectedOriginal]}',
+                          'Ta réponse : $selectedText',
                         ),
-                        Text('Bonne réponse : ${q.options[q.correctIndex]}',
+                        Text('Bonne réponse : $correctAnswerText',
                             style:
                                 const TextStyle(fontWeight: FontWeight.w600)),
                         if (q.explanation.isNotEmpty) ...[

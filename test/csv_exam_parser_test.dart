@@ -52,6 +52,42 @@ Question de test,A,B,C,,C
       expect(questions.single.correctIndex, 2);
     });
 
+    test('parses multiple correct answers including answer E', () {
+      const csv = '''
+Question,Reponse A,Reponse B,Reponse C,Reponse D,Reponse E,Bonne reponse
+Question de test,A,B,C,D,E,"A, C, E"
+''';
+
+      final questions = CsvExamParser.parse(csv);
+
+      expect(questions.single.options, ['A', 'B', 'C', 'D', 'E']);
+      expect(questions.single.correctAnswers, [0, 2, 4]);
+    });
+
+    test('a correct-answer cell without commas selects only one answer', () {
+      const csv = '''
+Question,Reponse A,Reponse B,Reponse C,Bonne reponse
+Choose 3 answers,A,B,C,B
+''';
+
+      final questions = CsvExamParser.parse(csv);
+
+      expect(questions.single.correctAnswers, [1]);
+    });
+
+    test('parses eight answer choices and multiple correct answers', () {
+      const csv = '''
+Question,Reponse A,Reponse B,Reponse C,Reponse D,Reponse E,Reponse F,Reponse G,Reponse H,Bonne reponse
+Question de test,A,B,C,D,E,F,G,H,"B, D, F, H"
+''';
+
+      final questions = CsvExamParser.parse(csv);
+
+      expect(
+          questions.single.options, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
+      expect(questions.single.correctAnswers, [1, 3, 5, 7]);
+    });
+
     test('rejects a missing choice before a later populated choice', () {
       const csv = '''
 Question,Domaine,Reponse A,Reponse B,Reponse C,Bonne reponse

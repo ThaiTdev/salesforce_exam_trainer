@@ -107,6 +107,119 @@ void main() {
     expect(session.answers['0'], 2);
   });
 
+  testWidgets(
+      'multiple-answer questions allow selecting CSV choices after shuffle',
+      (tester) async {
+    final question = CsvExamParser.parse('''
+Question,Reponse A,Reponse B,Reponse C,Reponse D,Reponse E,Reponse F,Reponse G,Reponse H,Bonne reponse
+"Which three Salesforce resources can be accessed? Choose 3 answers",Static resources,All external libraries,SVG resources,Third-party web components,Content asset files,Other F,Other G,Other H,"A, C, E"
+''').single;
+    final exam = Exam(
+      id: 'exam-multiple',
+      name: 'Examen multiple',
+      fileName: 'multiple.csv',
+      questions: [question],
+    );
+    final session = ExamSession(
+      examId: exam.id,
+      orderMode: QuestionOrderMode.csv,
+      questionCount: 1,
+      questionOrder: [0],
+      optionOrders: {
+        '0': [2, 0, 4, 1, 7, 5, 6, 3],
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt: DateTime(2025),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QuizPage(
+          exam: exam,
+          session: session,
+          onChanged: (_) async {},
+          onCompleted: (_, __, ___, ____) async {},
+        ),
+      ),
+    );
+
+    final checkboxTiles =
+        tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile));
+    expect(question.options, hasLength(8));
+    expect(
+      checkboxTiles
+          .map((tile) => (tile.secondary as CircleAvatar).child as Text)
+          .map((label) => label.data)
+          .take(3)
+          .toList(),
+      ['C', 'A', 'E'],
+    );
+
+    await tester.tap(find.byType(CheckboxListTile).at(1));
+    await tester.tap(find.byType(CheckboxListTile).at(0));
+    await tester.tap(find.byType(CheckboxListTile).at(2));
+    await tester.pumpAndSettle();
+
+    expect(exam.questions.single.correctAnswers, [0, 2, 4]);
+    expect(
+      selectedOriginalIndices(session, 0, session.answers['0']),
+      {0, 2, 4},
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('Valider les réponses'), findsOneWidget);
+  });
+
+  testWidgets('single-answer questions remain single-select', (tester) async {
+    final exam = Exam(
+      id: 'exam-single',
+      name: 'Examen simple',
+      fileName: 'simple.csv',
+      questions: const [
+        Question(
+          question: 'Choisis une réponse',
+          options: ['A', 'B', 'C'],
+          correctIndex: 1,
+          explanation: '',
+        ),
+      ],
+    );
+    final session = ExamSession(
+      examId: exam.id,
+      orderMode: QuestionOrderMode.csv,
+      questionCount: 1,
+      questionOrder: [0],
+      optionOrders: {
+        '0': [2, 0, 1],
+      },
+      answers: {},
+      currentPosition: 0,
+      startedAt: DateTime(2025),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QuizPage(
+          exam: exam,
+          session: session,
+          onChanged: (_) async {},
+          onCompleted: (_, __, ___, ____) async {},
+        ),
+      ),
+    );
+
+    expect(find.byType(CheckboxListTile), findsNothing);
+    final answerTiles = find.byType(ListTile);
+    await tester.tap(answerTiles.at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(answerTiles.at(1));
+    await tester.pumpAndSettle();
+
+    expect(session.answers['0'], 1);
+    expect(find.text('Question suivante'), findsNothing);
+  });
+
   group('createOptionOrder', () {
     test('shuffles options away from their CSV order', () {
       final order = createOptionOrder(optionCount: 4, random: Random(4));
